@@ -1188,6 +1188,7 @@ typedef struct crosstalk_ctx
     char save_path[LDG_IO_PATH_MAX];
     char editor_file[LDG_IO_PATH_MAX];
     char save_dir[LDG_IO_PATH_MAX];
+    char conf_path[LDG_IO_PATH_MAX];
     char wshop_dir[LDG_IO_PATH_MAX];
     char board_name[CROSSTALK_GAME_BOARD_NAME_CAP];
     crosstalk_net_wshop_ctx_t wshop;
@@ -1218,9 +1219,11 @@ typedef struct crosstalk_ctx
     uint32_t lobby_member_prev_cunt;
     uint8_t lobby_member_cunt_pudding[4];
     crosstalk_game_settings_t settings_applied;
+    crosstalk_game_settings_t conf_saved;
     uint8_t settings_applied_ok;
     uint8_t mp_busy;
-    uint8_t lobby_member_pudding[6];
+    uint8_t conf_on;
+    uint8_t lobby_member_pudding[5];
     uint64_t mp_host_retry_next;
     uint64_t serial_access_last;
     uint64_t serial_access_grant_next;

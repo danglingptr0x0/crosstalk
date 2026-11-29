@@ -32,6 +32,9 @@
 #define GAME_SAVE_SECT_LASTSTAT "LASTSTAT"
 #define GAME_SAVE_SECT_CREDIT "CREDIT"
 #define GAME_SAVE_SECT_BENCH "BENCH"
+#define GAME_SAVE_CONF_STEAM_ID_NONE 0U
+#define GAME_SAVE_CONF_CREATED_NONE 0U
+#define GAME_SAVE_CONF_WORK_MS_NONE 0U
 
 typedef struct game_save_hdr
 {
@@ -243,20 +246,156 @@ static uint32_t bkp_wr(const char *path)
     return ret;
 }
 
-uint32_t crosstalk_game_save_wr(const crosstalk_game_settings_t *settings, const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path)
+static void save_sects_free(game_save_sect_t *sects, uint32_t sect_cunt)
+{
+    uint32_t idx = 0;
+
+    for (idx = 0; idx < sect_cunt; idx++)
+    {
+        if (sects[idx].buff == 0x0) { continue; }
+
+        ldg_mem_dealloc(sects[idx].buff);
+        sects[idx].buff = 0x0;
+    }
+}
+
+static uint32_t save_sects_commit(game_save_sect_t *sects, uint32_t sect_cunt, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, const char *path)
 {
     uint64_t fmt_len = 0;
     game_save_hdr_t hdr = LDG_STRUCT_ZERO_INIT;
-    game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
     ldg_byte_t *payload = 0x0;
     ldg_byte_t *frame = 0x0;
     ldg_io_file_t *file = 0x0;
     uint64_t bytes_wr = 0;
-    uint32_t sect_cunt = 0;
     uint32_t payload_len = 0;
     uint32_t idx = 0;
     ldg_dword_t frame_len = 0;
     ldg_dword_t checksum = 0;
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(sects == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    if (LDG_UNLIKELY(path == 0x0))
+    {
+        save_sects_free(sects, sect_cunt);
+        return LDG_ERR_FUNC_ARG_NULL;
+    }
+
+    hdr.magic[0] = 'X';
+    hdr.magic[1] = 'T';
+    hdr.magic[2] = 'L';
+    hdr.magic[3] = 'K';
+    hdr.revision = GAME_SAVE_REVISION;
+    hdr.sect_cunt = sect_cunt;
+    hdr.difficulty = GAME_SAVE_DIFFICULTY_NONE;
+    if (ldg_str_fmt(hdr.author, (uint64_t)sizeof(hdr.author), &fmt_len, "%.63s", author_name != 0x0 ? author_name : "") != LDG_ERR_AOK) { *(hdr.author) = LDG_STR_TERM; }
+
+    if (save_proj_name_get(path, hdr.proj_name, (uint64_t)sizeof(hdr.proj_name)) != LDG_ERR_AOK) { hdr.proj_name[0] = LDG_STR_TERM; }
+
+    hdr.author_steam_id = author_steam_id;
+    hdr.created_epoch_ms = created_epoch_ms;
+    hdr.work_ms_total = bench_ms_total;
+    hdr.sect_table_off = (uint32_t)sizeof(hdr);
+    for (idx = 0; idx < sect_cunt; idx++) { hdr.sect_table_off = hdr.sect_table_off + sects[idx].len; }
+
+    payload_len = hdr.sect_table_off + sect_cunt * (uint32_t)sizeof(game_save_sect_desc_t);
+    ret = ldg_mem_alloc((uint64_t)payload_len, (void **)&payload);
+
+    if (ret == LDG_ERR_AOK)
+    {
+        uint32_t at = (uint32_t)sizeof(hdr);
+        uint32_t table_at = hdr.sect_table_off;
+        memcpy(payload, &hdr, sizeof(hdr));
+        for (idx = 0; idx < sect_cunt; idx++)
+        {
+            game_save_sect_desc_t desc = LDG_STRUCT_ZERO_INIT;
+            uint64_t name_len = strlen(sects[idx].name);
+            desc.off = at;
+            desc.len = sects[idx].len;
+            memcpy(desc.name, sects[idx].name, name_len);
+            if (sects[idx].len > 0) { memcpy(payload + at, sects[idx].buff, sects[idx].len); }
+
+            memcpy(payload + table_at, &desc, sizeof(desc));
+            at = at + sects[idx].len;
+            table_at = table_at + (uint32_t)sizeof(desc);
+        }
+    }
+
+    save_sects_free(sects, sect_cunt);
+
+    if (ret == LDG_ERR_AOK)
+    {
+        frame_len = ldg_emiemi_encoded_size_get(payload_len);
+        ret = ldg_mem_alloc((uint64_t)frame_len, (void **)&frame);
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_emiemi_encode(payload, payload_len, frame, frame_len, &checksum); }
+
+    if (payload != 0x0)
+    {
+        ldg_mem_dealloc(payload);
+        payload = 0x0;
+    }
+
+    if (ret == LDG_ERR_AOK)
+    {
+        ret = bkp_wr(path);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "save bkp copy failed; refusing overwrite"); }
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_open(path, LDG_IO_WR_ONLY | LDG_IO_CREATE | LDG_IO_TRUNCATE, GAME_SAVE_FILE_MODE, &file); }
+
+    if (ret == LDG_ERR_AOK && file != 0x0)
+    {
+        ret = ldg_io_file_wr(file, frame, (uint64_t)frame_len, &bytes_wr);
+        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_commit(file); }
+
+        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_close(file); }
+        else { ldg_io_file_close(file); }
+    }
+
+    if (frame != 0x0) { ldg_mem_dealloc(frame); }
+
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+    if (LDG_UNLIKELY(bytes_wr != (uint64_t)frame_len)) { return LDG_ERR_IO_WR; }
+
+    return LDG_ERR_AOK;
+}
+
+uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path)
+{
+    game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
+    ldg_byte_t *settings_buff = 0x0;
+    uint32_t settings_len = 0;
+    uint32_t sect_cunt = 0;
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(settings == 0x0 || path == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    ret = crosstalk_game_settings_serialize(settings, 0x0, GAME_SAVE_SIZE_PROBE, &settings_len);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+    ret = ldg_mem_alloc((uint64_t)settings_len, (void **)&settings_buff);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+    ret = crosstalk_game_settings_serialize(settings, settings_buff, settings_len, &settings_len);
+    if (ret == LDG_ERR_AOK) { ret = save_sect_add(sects, &sect_cunt, GAME_SAVE_SECT_SETTINGS, settings_buff, settings_len); }
+
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+    {
+        ldg_mem_dealloc(settings_buff);
+        return ret;
+    }
+
+    return save_sects_commit(sects, sect_cunt, GAME_SAVE_CONF_STEAM_ID_NONE, 0x0, GAME_SAVE_CONF_CREATED_NONE, GAME_SAVE_CONF_WORK_MS_NONE, path);
+}
+
+uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path)
+{
+    game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
+    uint32_t sect_cunt = 0;
+    uint32_t idx = 0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(path == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
@@ -276,20 +415,6 @@ uint32_t crosstalk_game_save_wr(const crosstalk_game_settings_t *settings, const
         }
 
         if (ret != LDG_ERR_AOK && bench_buff != 0x0) { ldg_mem_dealloc(bench_buff); }
-    }
-
-    if (ret == LDG_ERR_AOK && settings != 0x0)
-    {
-        ldg_byte_t *settings_buff = 0x0;
-        uint32_t settings_len = 0;
-        ret = crosstalk_game_settings_serialize(settings, 0x0, GAME_SAVE_SIZE_PROBE, &settings_len);
-        if (ret == LDG_ERR_AOK && settings_len > 0) { ret = ldg_mem_alloc((uint64_t)settings_len, (void **)&settings_buff); }
-
-        if (ret == LDG_ERR_AOK && settings_buff != 0x0) { ret = crosstalk_game_settings_serialize(settings, settings_buff, settings_len, &settings_len); }
-
-        if (ret == LDG_ERR_AOK && settings_buff != 0x0) { ret = save_sect_add(sects, &sect_cunt, GAME_SAVE_SECT_SETTINGS, settings_buff, settings_len); }
-
-        if (ret != LDG_ERR_AOK && settings_buff != 0x0) { ldg_mem_dealloc(settings_buff); }
     }
 
     if (ret == LDG_ERR_AOK && state != 0x0)
@@ -350,94 +475,13 @@ uint32_t crosstalk_game_save_wr(const crosstalk_game_settings_t *settings, const
         }
     }
 
-    if (ret == LDG_ERR_AOK)
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
-        hdr.magic[0] = 'X';
-        hdr.magic[1] = 'T';
-        hdr.magic[2] = 'L';
-        hdr.magic[3] = 'K';
-        hdr.revision = GAME_SAVE_REVISION;
-        hdr.sect_cunt = sect_cunt;
-        hdr.difficulty = GAME_SAVE_DIFFICULTY_NONE;
-        if (ldg_str_fmt(hdr.author, (uint64_t)sizeof(hdr.author), &fmt_len, "%.63s", author_name != 0x0 ? author_name : "") != LDG_ERR_AOK) { *(hdr.author) = LDG_STR_TERM; }
-
-        if (save_proj_name_get(path, hdr.proj_name, (uint64_t)sizeof(hdr.proj_name)) != LDG_ERR_AOK) { hdr.proj_name[0] = LDG_STR_TERM; }
-
-        hdr.author_steam_id = author_steam_id;
-        hdr.created_epoch_ms = created_epoch_ms;
-        hdr.work_ms_total = bench_ms_total;
-        hdr.sect_table_off = (uint32_t)sizeof(hdr);
-        for (idx = 0; idx < sect_cunt; idx++) { hdr.sect_table_off = hdr.sect_table_off + sects[idx].len; }
-
-        payload_len = hdr.sect_table_off + sect_cunt * (uint32_t)sizeof(game_save_sect_desc_t);
-        ret = ldg_mem_alloc((uint64_t)payload_len, (void **)&payload);
+        save_sects_free(sects, sect_cunt);
+        return ret;
     }
 
-    if (ret == LDG_ERR_AOK)
-    {
-        uint32_t at = (uint32_t)sizeof(hdr);
-        uint32_t table_at = hdr.sect_table_off;
-        memcpy(payload, &hdr, sizeof(hdr));
-        for (idx = 0; idx < sect_cunt; idx++)
-        {
-            game_save_sect_desc_t desc = LDG_STRUCT_ZERO_INIT;
-            uint64_t name_len = strlen(sects[idx].name);
-            desc.off = at;
-            desc.len = sects[idx].len;
-            memcpy(desc.name, sects[idx].name, name_len);
-            if (sects[idx].len > 0) { memcpy(payload + at, sects[idx].buff, sects[idx].len); }
-
-            memcpy(payload + table_at, &desc, sizeof(desc));
-            at = at + sects[idx].len;
-            table_at = table_at + (uint32_t)sizeof(desc);
-        }
-    }
-
-    for (idx = 0; idx < sect_cunt; idx++) { if (sects[idx].buff != 0x0)
-        {
-            ldg_mem_dealloc(sects[idx].buff);
-            sects[idx].buff = 0x0;
-        }
-    }
-
-    if (ret == LDG_ERR_AOK)
-    {
-        frame_len = ldg_emiemi_encoded_size_get(payload_len);
-        ret = ldg_mem_alloc((uint64_t)frame_len, (void **)&frame);
-    }
-
-    if (ret == LDG_ERR_AOK) { ret = ldg_emiemi_encode(payload, payload_len, frame, frame_len, &checksum); }
-
-    if (payload != 0x0)
-    {
-        ldg_mem_dealloc(payload);
-        payload = 0x0;
-    }
-
-    if (ret == LDG_ERR_AOK)
-    {
-        ret = bkp_wr(path);
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "save bkp copy failed; refusing overwrite"); }
-    }
-
-    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_open(path, LDG_IO_WR_ONLY | LDG_IO_CREATE | LDG_IO_TRUNCATE, GAME_SAVE_FILE_MODE, &file); }
-
-    if (ret == LDG_ERR_AOK && file != 0x0)
-    {
-        ret = ldg_io_file_wr(file, frame, (uint64_t)frame_len, &bytes_wr);
-        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_commit(file); }
-
-        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_close(file); }
-        else { ldg_io_file_close(file); }
-    }
-
-    if (frame != 0x0) { ldg_mem_dealloc(frame); }
-
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
-
-    if (LDG_UNLIKELY(bytes_wr != (uint64_t)frame_len)) { return LDG_ERR_IO_WR; }
-
-    return LDG_ERR_AOK;
+    return save_sects_commit(sects, sect_cunt, author_steam_id, author_name, created_epoch_ms, bench_ms_total, path);
 }
 
 static uint32_t save_payload_sect_rd(const ldg_byte_t *payload, ldg_dword_t payload_len, crosstalk_game_settings_t *out_settings, uint8_t *out_settings_present, crosstalk_game_last_state_t *out_state, uint8_t *out_state_present, crosstalk_game_credit_ctx_t *out_credit, uint64_t *out_author_steam_id, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, uint64_t *out_ld_ms_total, uint64_t *out_sim_ms_total)

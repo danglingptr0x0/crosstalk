@@ -138,6 +138,7 @@
 #define CROSSTALK_MP_PLAYERS_MIN 2U
 #define CROSSTALK_MP_PLAYERS_STEP 2U
 #define CROSSTALK_SAVE_FILE "crosstalk_save.xtlk"
+#define CROSSTALK_CONF_FILE "conf.xconf"
 #define CROSSTALK_SAVE_DIR_MODE 0755
 #define CROSSTALK_LOG_FILE "crosstalk.log"
 #define CROSSTALK_STATUSLINE_MP_CAP 128
@@ -788,7 +789,19 @@ static uint32_t settings_preload(crosstalk_ctx_t *ctx)
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
+    ctx->conf_saved = ctx->game.settings;
+
     if (ctx->save_dir[0] == LDG_STR_TERM) { return LDG_ERR_AOK; }
+
+    if (ctx->conf_path[0] != LDG_STR_TERM && ldg_io_path_exists_is(ctx->conf_path) == LDG_TRUTH_TRUE)
+    {
+        ctx->conf_on = LDG_TRUTH_TRUE;
+        ret = crosstalk_game_save_settings_rd(ctx->conf_path, &ctx->game.settings, &present);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: conf load; path: %s; err: %u32; present: %u32", ctx->conf_path, ret, (uint32_t)present);
+        ctx->conf_saved = ctx->game.settings;
+
+        return ret;
+    }
 
     ret = crosstalk_game_board_init(&ctx->board_sel);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
@@ -808,6 +821,28 @@ static uint32_t settings_preload(crosstalk_ctx_t *ctx)
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: settings preload; path: %s; err: %u32; present: %u32", path, ret, (uint32_t)present);
 
     return ret;
+}
+
+static void conf_sync(crosstalk_ctx_t *ctx)
+{
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(ctx == 0x0)) { return; }
+
+    if (ctx->conf_path[0] == LDG_STR_TERM || ctx->game.ld_active != 0) { return; }
+
+    if (memcmp(&ctx->conf_saved, &ctx->game.settings, sizeof(ctx->conf_saved)) == 0) { return; }
+
+    ctx->conf_saved = ctx->game.settings;
+    ret = crosstalk_game_save_conf_wr(&ctx->game.settings, ctx->conf_path);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+    {
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: conf write failed; path: %s; err: %u32", ctx->conf_path, ret);
+        return;
+    }
+
+    ctx->conf_on = LDG_TRUTH_TRUE;
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: conf written; path: %s", ctx->conf_path);
 }
 
 static uint32_t lobby_join_enter(crosstalk_ctx_t *ctx, uint64_t lobby_id)
@@ -1531,7 +1566,7 @@ static uint32_t ld_worker(uint32_t worker_id, void *arg)
         if (ctx->save_path[0] != 0 && ldg_io_path_exists_is(ctx->save_path) == LDG_TRUTH_TRUE)
         {
             ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: ld save preload; path: %s", ctx->save_path);
-            ret = crosstalk_game_save_rd(ctx->save_path, &ctx->game.settings, &ld->settings_present, &ctx->game.last_state, &ld->state_present, &ctx->game.credit, &ctx->game.author_steam_id, ctx->game.author_name, CROSSTALK_GAME_AUTHOR_NAME_CAP, &ctx->game.created_epoch_ms, &ctx->game.bench_total, &ctx->game.sim_total);
+            ret = crosstalk_game_save_rd(ctx->save_path, ctx->conf_on == LDG_TRUTH_TRUE ? 0x0 : &ctx->game.settings, &ld->settings_present, &ctx->game.last_state, &ld->state_present, &ctx->game.credit, &ctx->game.author_steam_id, ctx->game.author_name, CROSSTALK_GAME_AUTHOR_NAME_CAP, &ctx->game.created_epoch_ms, &ctx->game.bench_total, &ctx->game.sim_total);
             if (ret == LDG_ERR_AOK) { ld->preloaded = LDG_TRUTH_TRUE; }
             else
             {
@@ -1553,7 +1588,7 @@ static uint32_t ld_worker(uint32_t worker_id, void *arg)
     else
     {
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: ld save path: %s", ctx->save_path);
-        ret = crosstalk_game_save_rd(ctx->save_path, &ctx->game.settings, &ld->settings_present, &ctx->game.last_state, &ld->state_present, &ctx->game.credit, &ctx->game.author_steam_id, ctx->game.author_name, CROSSTALK_GAME_AUTHOR_NAME_CAP, &ctx->game.created_epoch_ms, &ctx->game.bench_total, &ctx->game.sim_total);
+        ret = crosstalk_game_save_rd(ctx->save_path, ctx->conf_on == LDG_TRUTH_TRUE ? 0x0 : &ctx->game.settings, &ld->settings_present, &ctx->game.last_state, &ld->state_present, &ctx->game.credit, &ctx->game.author_steam_id, ctx->game.author_name, CROSSTALK_GAME_AUTHOR_NAME_CAP, &ctx->game.created_epoch_ms, &ctx->game.bench_total, &ctx->game.sim_total);
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "crosstalk: ld game_save_rd done; ret: %u32", ret);
 
         now = ldg_time_epoch_ms_get();
@@ -15567,6 +15602,16 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
         ctx->save_dir[0] = LDG_STR_TERM;
     }
 
+    if (ctx->save_dir[0] != LDG_STR_TERM)
+    {
+        ret = ldg_io_path_join(ctx->save_dir, CROSSTALK_CONF_FILE, ctx->conf_path, (uint64_t)sizeof(ctx->conf_path));
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+        {
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: conf path compose failed; err: %u32", ret);
+            ctx->conf_path[0] = LDG_STR_TERM;
+        }
+    }
+
     ret = crosstalk_data_subdir_resolve(CROSSTALK_WSHOP_SUBDIR, ctx->wshop_dir, (uint64_t)sizeof(ctx->wshop_dir));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
@@ -16342,7 +16387,7 @@ uint32_t crosstalk_core_save_wr(crosstalk_ctx_t *ctx)
             if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save path compose failed"); }
         }
 
-        ret = crosstalk_game_save_wr(&ctx->game.settings, &ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, ctx->save_path);
+        ret = crosstalk_game_save_wr(&ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, ctx->save_path);
         if (layout_buff != 0x0) { ldg_mem_dealloc(layout_buff); }
 
         if (rtl_buff != 0x0) { ldg_mem_dealloc(rtl_buff); }
@@ -16501,7 +16546,7 @@ static uint32_t crosstalk_autosave_wr(crosstalk_ctx_t *ctx)
             editor_sect_cunt++;
         }
 
-        ret = crosstalk_game_save_wr(&ctx->game.settings, &ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, autosave_path);
+        ret = crosstalk_game_save_wr(&ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, autosave_path);
         if (layout_buff != 0x0) { ldg_mem_dealloc(layout_buff); }
 
         if (rtl_buff != 0x0) { ldg_mem_dealloc(rtl_buff); }
@@ -20522,6 +20567,8 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         ret = ld_finalize(ctx);
         if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "ld: finalize failed; err: %u32", ret); }
     }
+
+    conf_sync(ctx);
 }
 
 uint32_t crosstalk_core_run(crosstalk_ctx_t *ctx)
