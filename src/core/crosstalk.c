@@ -3592,51 +3592,6 @@ static void crosstalk_serial_lanes_attach(crosstalk_ctx_t *ctx)
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: lanes up; rx probe: %u32; tx probe: %u32; names: %s %s", ctx->serial_rx_probe_handle, ctx->serial_tx_probe_handle, CROSSTALK_CORE_SERIAL_LANE_RX, CROSSTALK_CORE_SERIAL_LANE_TX);
 }
 
-static void crosstalk_serial_access_data_send(crosstalk_ctx_t *ctx, uint32_t dir, const uint8_t *bytes, uint32_t len)
-{
-    crosstalk_net_wire_serial_data_t data = LDG_STRUCT_ZERO_INIT;
-    uint32_t at = 0;
-    uint32_t part = 0;
-    uint32_t ret = 0;
-
-    if (LDG_UNLIKELY(ctx == 0x0 || bytes == 0x0)) { return; }
-
-    while (at < len)
-    {
-        part = len - at;
-        if (part > (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP) { part = (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP; }
-
-        data.dir = dir;
-        data.len = part;
-
-        if (LDG_UNLIKELY((uint64_t)part > (uint64_t)sizeof(data.bytes))) { return; }
-
-        memcpy(data.bytes, &bytes[at], (uint64_t)part);
-
-        ret = crosstalk_net_wire_send(&ctx->libresteam_net, (uint8_t)CROSSTALK_NET_WIRE_KIND_SERIAL_DATA, &data, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DATA_HDR_SIZE + part, CROSSTALK_NET_WIRE_RELIABLE);
-        if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_INIT) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: access data send failed; err: %u32; dir: %u32; len: %u32", ret, dir, part); }
-
-        if (ret != LDG_ERR_AOK) { return; }
-
-        at = at + part;
-    }
-}
-
-static void crosstalk_serial_access_ctl_send(crosstalk_ctx_t *ctx, uint32_t op)
-{
-    crosstalk_net_wire_serial_ctl_t ctl = LDG_STRUCT_ZERO_INIT;
-    uint32_t ret = 0;
-
-    if (LDG_UNLIKELY(ctx == 0x0)) { return; }
-
-    ctl.op = op;
-    ret = ldg_str_rbrcpy(ctl.id, ctx->eda.serial.open_id, (uint64_t)sizeof(ctl.id));
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return; }
-
-    ret = crosstalk_net_wire_send(&ctx->libresteam_net, (uint8_t)CROSSTALK_NET_WIRE_KIND_SERIAL_CTL, &ctl, (uint32_t)sizeof(ctl), CROSSTALK_NET_WIRE_RELIABLE);
-    if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_INIT) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: access ctl send failed; err: %u32; op: %u32", ret, op); }
-}
-
 static void crosstalk_serial_rx_log(const uint8_t *bytes, uint32_t len)
 {
     char hex[CROSSTALK_CORE_SERIAL_RX_LOG_CHUNK * CROSSTALK_CORE_SERIAL_RX_LOG_HEX_STRIDE + LDG_STR_TERM_SIZE] = LDG_ARR_ZERO_INIT;
@@ -3764,8 +3719,6 @@ static uint32_t crosstalk_serial_rx_cb(void *user, const uint8_t *bytes, uint32_
         ret = crosstalk_eda_io_receptacle_put(&ctx->eda.receptacle, bytes, len);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != CROSSTALK_EDA_IO_RECEPTACLE_ERR_FULL)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial rx receptacle put failed"); }
     }
-
-    if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) != LDG_TRUTH_TRUE) { crosstalk_serial_access_data_send(ctx, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DIR_RX, bytes, len); }
 
     return LDG_ERR_AOK;
 }
@@ -4015,15 +3968,33 @@ static void crosstalk_verb_fwd(crosstalk_ctx_t *ctx, const char *arg)
     toast_push(ctx, CROSSTALK_CORE_FWD_ON_TEXT);
 }
 
+static void crosstalk_dev_events_toast(crosstalk_ctx_t *ctx)
+{
+    uint64_t fmt_len = 0;
+    crosstalk_net_devreg_event_t event = LDG_STRUCT_ZERO_INIT;
+    char peer_name[CROSSTALK_GAME_CHAT_NAME_CAP] = LDG_ARR_ZERO_INIT;
+    char toast[CROSSTALK_CORE_SERIAL_TOAST_CAP] = LDG_ARR_ZERO_INIT;
+    const char *fmt = CROSSTALK_CORE_SERIAL_ACCESS_ON_FMT;
+
+    while (crosstalk_net_devreg_event_pop(&ctx->devreg, &event) == LDG_ERR_AOK)
+    {
+        if (event.info.kind != (uint32_t)CROSSTALK_NET_DEVREG_KIND_SERIAL) { continue; }
+
+        if (crosstalk_persona_resolve(ctx, event.peer, peer_name, (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK || peer_name[0] == LDG_STR_TERM) { if (ldg_str_rbrcpy(peer_name, CROSSTALK_CORE_DEV_PEER_TEXT, (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK) { peer_name[0] = LDG_STR_TERM; } }
+
+        fmt = event.kind == (uint32_t)CROSSTALK_NET_DEVREG_EVENT_OPEN ? CROSSTALK_CORE_SERIAL_ACCESS_ON_FMT : CROSSTALK_CORE_SERIAL_ACCESS_OFF_FMT;
+
+        if (ldg_str_fmt(toast, (uint64_t)sizeof(toast), &fmt_len, fmt, peer_name, event.info.name) == LDG_ERR_AOK) { toast_push(ctx, toast); }
+    }
+}
+
 static void crosstalk_serial_tick(crosstalk_ctx_t *ctx)
 {
     crosstalk_eda_io_serial_event_t event[CROSSTALK_CORE_SERIAL_EVENT_CAP] = LDG_ARR_ZERO_INIT;
     uint8_t keys[CROSSTALK_EDA_UI_TERM_KEY_CAP] = LDG_ARR_ZERO_INIT;
-    uint8_t txb[CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP] = LDG_ARR_ZERO_INIT;
     char toast[CROSSTALK_CORE_SERIAL_TOAST_CAP] = LDG_ARR_ZERO_INIT;
     const char *tail = 0x0;
     uint64_t toast_len = 0;
-    uint32_t txn = 0;
     uint32_t key_cunt = 0;
     uint32_t cunt = 0;
     uint32_t idx = 0;
@@ -4033,6 +4004,8 @@ static void crosstalk_serial_tick(crosstalk_ctx_t *ctx)
 
     ret = crosstalk_eda_io_serial_poll(&ctx->eda.serial, ctx->dt);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_INIT)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial poll failed"); }
+
+    crosstalk_dev_events_toast(ctx);
 
     if (crosstalk_eda_io_serial_events_drain(&ctx->eda.serial, event, (uint32_t)CROSSTALK_CORE_SERIAL_EVENT_CAP, &cunt) == LDG_ERR_AOK) { for (idx = 0; idx < cunt; idx++)
         {
@@ -4063,31 +4036,7 @@ static void crosstalk_serial_tick(crosstalk_ctx_t *ctx)
 
     ret = crosstalk_eda_io_serial_pump(&ctx->eda.serial, crosstalk_serial_rx_cb, ctx);
 
-    if (ret == CROSSTALK_EDA_IO_SERIAL_ERR_BUSTED)
-    {
-        crosstalk_serial_access_ctl_send(ctx, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CTL_REVOKE);
-        toast_push(ctx, CROSSTALK_CORE_SERIAL_BUSTED_TEXT);
-    }
-
-    if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) == LDG_TRUTH_TRUE)
-    {
-        while (crosstalk_eda_io_serial_remote_tx_take(&ctx->eda.serial, txb, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP, &txn) == LDG_ERR_AOK && txn != 0 && txn <= (uint32_t)sizeof(txb)) { crosstalk_serial_access_data_send(ctx, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DIR_TX, txb, txn); }
-
-        if (ctx->serial_access_last != 0 && ctx->time - ctx->serial_access_last > CROSSTALK_CORE_SERIAL_ACCESS_TIMEOUT)
-        {
-            ret = crosstalk_eda_io_serial_detach(&ctx->eda.serial);
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial remote detach failed"); }
-
-            ctx->serial_access_owner = 0;
-            ctx->serial_access_last = 0;
-            toast_push(ctx, CROSSTALK_CORE_SERIAL_ACCESS_QUIET_TEXT);
-        }
-    }
-    else if (crosstalk_eda_io_serial_attached_is(&ctx->eda.serial) == LDG_TRUTH_TRUE && crosstalk_eda_io_serial_busted_is(&ctx->eda.serial) != LDG_TRUTH_TRUE && ctx->time >= ctx->serial_access_grant_next)
-    {
-        crosstalk_serial_access_ctl_send(ctx, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CTL_GRANT);
-        ctx->serial_access_grant_next = ctx->time + CROSSTALK_CORE_SERIAL_ACCESS_GRANT;
-    }
+    if (ret == CROSSTALK_EDA_IO_SERIAL_ERR_BUSTED) { toast_push(ctx, crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) == LDG_TRUTH_TRUE ? CROSSTALK_CORE_SERIAL_ACCESS_QUIET_TEXT : CROSSTALK_CORE_SERIAL_BUSTED_TEXT); }
 }
 
 static uint32_t crosstalk_receptacle_keys_drain(crosstalk_ctx_t *ctx, uint8_t *out, uint32_t cap, uint32_t *out_cunt)
@@ -9299,13 +9248,8 @@ static void crosstalk_serial_attach(crosstalk_ctx_t *ctx, const char *path)
 
     if (crosstalk_eda_io_serial_attached_is(&ctx->eda.serial) == LDG_TRUTH_TRUE)
     {
-        if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) != LDG_TRUTH_TRUE) { crosstalk_serial_access_ctl_send(ctx, (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CTL_REVOKE); }
-
         ret = crosstalk_eda_io_serial_detach(&ctx->eda.serial);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial detach failed"); }
-
-        ctx->serial_access_owner = 0;
-        ctx->serial_access_last = 0;
     }
 
     ctx->serial_map_cunt = 0;
@@ -9316,8 +9260,6 @@ static void crosstalk_serial_attach(crosstalk_ctx_t *ctx, const char *path)
     if (ret != LDG_ERR_AOK) { crosstalk_serial_lanes_release(ctx); toast_push(ctx, CROSSTALK_CORE_SERIAL_OPEN_FAIL_TEXT); return; }
 
     crosstalk_serial_lanes_attach(ctx);
-
-    ctx->serial_access_grant_next = 0;
 
     {
         uint32_t serial_sesh = UINT32_MAX;
@@ -10118,96 +10060,10 @@ static void sesh_data_cb(crosstalk_net_libresteam_ctx_t *net, uint32_t conn_id, 
         }
     }
 
-    if (hdr.kind == CROSSTALK_NET_WIRE_KIND_SERIAL_CTL && hdr.len == (uint32_t)sizeof(crosstalk_net_wire_serial_ctl_t))
+    if (hdr.kind >= (uint8_t)CROSSTALK_NET_WIRE_KIND_DEV_LIST && hdr.kind <= (uint8_t)CROSSTALK_NET_WIRE_KIND_DEV_CONTROL_RESP)
     {
-        crosstalk_net_wire_serial_ctl_t ctl = LDG_STRUCT_ZERO_INIT;
-        char peer_name[CROSSTALK_GAME_CHAT_NAME_CAP] = LDG_ARR_ZERO_INIT;
-        char toast[CROSSTALK_CORE_SERIAL_TOAST_CAP] = LDG_ARR_ZERO_INIT;
-        const char *tail = 0x0;
-
-        memcpy(&ctl, payload, sizeof(ctl));
-        ctl.id[sizeof(ctl.id) - LDG_STR_TERM_SIZE] = LDG_STR_TERM;
-
-        if (crosstalk_eda_io_serial_id_tail_get(ctl.id, &tail) != LDG_ERR_AOK) { tail = ctl.id; }
-
-        if (ctl.op == (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CTL_GRANT)
-        {
-            if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) == LDG_TRUTH_TRUE && ctx->serial_access_owner == hdr.sender) { ctx->serial_access_last = ctx->time; }
-            else if (crosstalk_eda_io_serial_attached_is(&ctx->eda.serial) != LDG_TRUTH_TRUE)
-            {
-                ret = crosstalk_eda_io_serial_remote_attach(&ctx->eda.serial, ctl.id);
-                if (ret == LDG_ERR_AOK)
-                {
-                    ctx->serial_access_owner = hdr.sender;
-                    ctx->serial_access_last = ctx->time;
-
-                    {
-                        uint32_t serial_sesh = UINT32_MAX;
-
-                        if (crosstalk_eda_ui_term_sesh_src_find(&ctx->eda.term, CROSSTALK_EDA_UI_TERM_SRC_SERIAL, &serial_sesh) != LDG_ERR_AOK) { if (crosstalk_eda_ui_term_sesh_next_get(&ctx->eda.term, &serial_sesh) != LDG_ERR_AOK) { serial_sesh = UINT32_MAX; } }
-
-                        if (serial_sesh != UINT32_MAX)
-                        {
-                            ret = crosstalk_eda_ui_term_sesh_clear(&ctx->eda.term, serial_sesh);
-                            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term session clear failed"); }
-
-                            ret = crosstalk_eda_ui_term_sesh_bind(&ctx->eda.term, serial_sesh, CROSSTALK_EDA_UI_TERM_SRC_SERIAL, 0x0, tail);
-                            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term session bind failed"); }
-
-                            ret = crosstalk_eda_ui_term_open_set(&ctx->eda.term, LDG_TRUTH_TRUE);
-                            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term open failed"); }
-                        }
-                    }
-
-                    ret = crosstalk_persona_resolve(ctx, hdr.sender, peer_name, (uint64_t)sizeof(peer_name));
-                    if ((ret != LDG_ERR_AOK || peer_name[0] == LDG_STR_TERM) && ldg_str_rbrcpy(peer_name, "peer", (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: peer name fallback failed"); }
-
-                    if (ldg_str_fmt(toast, (uint64_t)sizeof(toast), &fmt_len, CROSSTALK_CORE_SERIAL_ACCESS_ON_FMT, peer_name, tail) == LDG_ERR_AOK) { toast_push(ctx, toast); }
-
-                    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: access granted; owner: %u64; id: %.191s", hdr.sender, ctl.id);
-                }
-            }
-        }
-        else if (ctl.op == (uint32_t)CROSSTALK_NET_WIRE_SERIAL_CTL_REVOKE)
-        {
-            if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) == LDG_TRUTH_TRUE && ctx->serial_access_owner == hdr.sender)
-            {
-                ret = crosstalk_eda_io_serial_detach(&ctx->eda.serial);
-                if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial remote detach failed"); }
-
-                ctx->serial_access_owner = 0;
-                ctx->serial_access_last = 0;
-
-                ret = crosstalk_persona_resolve(ctx, hdr.sender, peer_name, (uint64_t)sizeof(peer_name));
-                if ((ret != LDG_ERR_AOK || peer_name[0] == LDG_STR_TERM) && ldg_str_rbrcpy(peer_name, "peer", (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: peer name fallback failed"); }
-
-                if (ldg_str_fmt(toast, (uint64_t)sizeof(toast), &fmt_len, CROSSTALK_CORE_SERIAL_ACCESS_OFF_FMT, peer_name, tail) == LDG_ERR_AOK) { toast_push(ctx, toast); }
-
-                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: access revoked; owner: %u64", hdr.sender);
-            }
-        }
-    }
-
-    if (hdr.kind == CROSSTALK_NET_WIRE_KIND_SERIAL_DATA && hdr.len >= (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DATA_HDR_SIZE && hdr.len <= (uint32_t)sizeof(crosstalk_net_wire_serial_data_t))
-    {
-        crosstalk_net_wire_serial_data_t sdata = LDG_STRUCT_ZERO_INIT;
-
-        memcpy(&sdata, payload, hdr.len);
-
-        if (sdata.len <= hdr.len - (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DATA_HDR_SIZE && sdata.len > 0)
-        {
-            if (sdata.dir == (uint32_t)CROSSTALK_NET_WIRE_SERIAL_DIR_RX) { if (crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) == LDG_TRUTH_TRUE && ctx->serial_access_owner == hdr.sender)
-                {
-                    ret = crosstalk_eda_io_serial_remote_rx_put(&ctx->eda.serial, sdata.bytes, sdata.len);
-                    if (ret != LDG_ERR_AOK && ret != LDG_ERR_FULL) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: remote rx put failed; err: %u32", ret); }
-                }
-            }
-            else if (crosstalk_eda_io_serial_attached_is(&ctx->eda.serial) == LDG_TRUTH_TRUE && crosstalk_eda_io_serial_remote_is(&ctx->eda.serial) != LDG_TRUTH_TRUE)
-            {
-                ret = crosstalk_eda_io_serial_tx_put(&ctx->eda.serial, sdata.bytes, sdata.len);
-                if (ret != LDG_ERR_AOK && ret != CROSSTALK_EDA_IO_SERIAL_ERR_TX_FULL) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: session tx put failed; err: %u32", ret); }
-            }
-        }
+        ret = crosstalk_net_devreg_wire_recv(&ctx->devreg, hdr.sender, hdr.kind, payload, hdr.len);
+        if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "devreg: frame refused; err: %u32; kind: %u32; from: %u64", ret, (uint32_t)hdr.kind, hdr.sender); }
     }
 
     if (hdr.kind == CROSSTALK_NET_WIRE_KIND_AUTHOR && net->mode != CROSSTALK_NET_LIBRESTEAM_MODE_SRV && hdr.len >= (uint32_t)sizeof(crosstalk_net_wire_author_t) && hdr.sender == crosstalk_net_libresteam_lobby_host_steam_id_get(&ctx->libresteam_net))
@@ -13989,6 +13845,7 @@ static void crosstalk_verb_hcf(crosstalk_ctx_t *ctx, const char *arg)
 #define CROSSTALK_CORE_VERB_FWD_ARG_MIN 0
 #define CROSSTALK_CORE_VERB_FWD_ARG_MAX 5
 #define CROSSTALK_CORE_VERB_SERIAL_ARG_MAX 4
+#define CROSSTALK_CORE_VERB_DEV_ARG_MAX 3
 #define CROSSTALK_CORE_VERB_PIPE_ARG_MAX 1
 #define CROSSTALK_CORE_VERB_EMU_ARG_MAX 1
 #define CROSSTALK_CORE_VERB_NET_ARG_MAX 1
@@ -14075,6 +13932,366 @@ static uint32_t crosstalk_script_name_len_get(const char *name)
     return len;
 }
 
+#define CROSSTALK_CORE_DEV_WORD_MAX 4
+#define CROSSTALK_CORE_DEV_WORD_VERB_AT 0
+#define CROSSTALK_CORE_DEV_WORD_FIRST_AT 1
+#define CROSSTALK_CORE_DEV_WORD_SECOND_AT 2
+#define CROSSTALK_CORE_DEV_ARG_CAP 256
+#define CROSSTALK_CORE_DEV_LINE_CAP 256
+#define CROSSTALK_CORE_DEV_BYTE_CAP 64
+#define CROSSTALK_CORE_DEV_HEX_STRIDE 2
+#define CROSSTALK_CORE_DEV_HEX_HIGH_AT 0
+#define CROSSTALK_CORE_DEV_HEX_LOW_AT 1
+#define CROSSTALK_CORE_DEV_SEP ' '
+#define CROSSTALK_CORE_DEV_LOCAL_TOK "local"
+#define CROSSTALK_CORE_DEV_LIST_TOK "list"
+#define CROSSTALK_CORE_DEV_OPEN_TOK "open"
+#define CROSSTALK_CORE_DEV_ATTACH_TOK "attach"
+#define CROSSTALK_CORE_DEV_CLOSE_TOK "close"
+#define CROSSTALK_CORE_DEV_WR_TOK "wr"
+#define CROSSTALK_CORE_DEV_RD_TOK "rd"
+#define CROSSTALK_CORE_DEV_CONTROL_TOK "control"
+#define CROSSTALK_CORE_DEV_RES_TOK "res"
+#define CROSSTALK_CORE_DEV_KIND_SERIAL_TEXT "serial"
+#define CROSSTALK_CORE_DEV_KIND_HID_TEXT "hid"
+#define CROSSTALK_CORE_DEV_KIND_EXTENSION_TEXT "extension"
+#define CROSSTALK_CORE_DEV_LIST_FMT "dev: %.24s %u32 %.15s %.63s %.127s"
+#define CROSSTALK_CORE_DEV_OWNER_FMT "%u64"
+#define CROSSTALK_CORE_DEV_EMPTY_TEXT "dev: none"
+#define CROSSTALK_CORE_DEV_OPEN_FMT "dev: open; link: %u32"
+#define CROSSTALK_CORE_DEV_FAIL_FMT "dev: %.15s failed; err: %u32"
+#define CROSSTALK_CORE_DEV_NO_LINK_TEXT "dev: no open link"
+#define CROSSTALK_CORE_DEV_CLOSED_TEXT "dev: closed"
+#define CROSSTALK_CORE_DEV_WR_FMT "dev: wr; sent: %u64"
+#define CROSSTALK_CORE_DEV_RD_FMT "dev: rd; got: %u64; hex: %.128s"
+#define CROSSTALK_CORE_DEV_REQ_FMT "dev: control; req: %u32"
+#define CROSSTALK_CORE_DEV_RES_FMT "dev: res; err: %u32; len: %u64; hex: %.128s"
+#define CROSSTALK_CORE_DEV_PENDING_TEXT "dev: res pending"
+#define CROSSTALK_CORE_DEV_ATTACH_FMT "dev: serial attached; %.63s"
+#define CROSSTALK_CORE_DEV_ATTACH_LABEL_FMT "%.31s:%u32"
+#define CROSSTALK_CORE_DEV_USAGE_TEXT "dev [list | open <owner|local> <id> | attach <owner> <id> | close | wr <hex> | rd | control <op> [hex] | res]"
+
+static uint32_t crosstalk_dev_words_split(char *buff, char **word, uint32_t *out_cunt)
+{
+    uint32_t at = 0;
+    uint32_t cunt = 0;
+    uint8_t inside = LDG_TRUTH_FALSE;
+
+    *out_cunt = 0;
+
+    for (at = 0; buff[at] != LDG_STR_TERM && cunt < (uint32_t)CROSSTALK_CORE_DEV_WORD_MAX; at++)
+    {
+        if (buff[at] == CROSSTALK_CORE_DEV_SEP)
+        {
+            buff[at] = LDG_STR_TERM;
+            inside = LDG_TRUTH_FALSE;
+            continue;
+        }
+
+        if (inside == LDG_TRUTH_TRUE) { continue; }
+
+        word[cunt] = &buff[at];
+        cunt++;
+        inside = LDG_TRUTH_TRUE;
+    }
+
+    *out_cunt = cunt;
+
+    return LDG_ERR_AOK;
+}
+
+static uint32_t crosstalk_dev_owner_parse(const char *text, uint64_t *out)
+{
+    *out = (uint64_t)CROSSTALK_NET_DEVREG_OWNER_LOCAL;
+
+    if (strcmp(text, CROSSTALK_CORE_DEV_LOCAL_TOK) == 0) { return LDG_ERR_AOK; }
+
+    return ldg_str_uint_parse(text, (uint32_t)LDG_BASE_DEC, (uint64_t)CROSSTALK_CORE_DEV_LINE_CAP, out);
+}
+
+static uint32_t crosstalk_dev_hex_get(const uint8_t *bytes, uint64_t len, char *out, uint64_t cap)
+{
+    char pair[CROSSTALK_CORE_DEV_HEX_STRIDE + LDG_STR_TERM_SIZE] = LDG_ARR_ZERO_INIT;
+    uint64_t idx = 0;
+    uint32_t res = 0;
+
+    out[0] = LDG_STR_TERM;
+
+    for (idx = 0; idx < len && idx * (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE + (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE < cap; idx++)
+    {
+        res = ldg_byte_to_hex(bytes[idx], pair);
+        if (LDG_UNLIKELY(res != LDG_ERR_AOK)) { return res; }
+
+        out[idx * (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE + (uint64_t)CROSSTALK_CORE_DEV_HEX_HIGH_AT] = pair[CROSSTALK_CORE_DEV_HEX_HIGH_AT];
+        out[idx * (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE + (uint64_t)CROSSTALK_CORE_DEV_HEX_LOW_AT] = pair[CROSSTALK_CORE_DEV_HEX_LOW_AT];
+        out[idx * (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE + (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE] = LDG_STR_TERM;
+    }
+
+    return LDG_ERR_AOK;
+}
+
+static uint32_t crosstalk_dev_hex_parse(const char *hex, uint8_t *out, uint64_t cap, uint64_t *out_len)
+{
+    uint64_t len = 0;
+    uint32_t res = 0;
+
+    *out_len = 0;
+
+    res = ldg_str_len_get(hex, (uint64_t)CROSSTALK_CORE_DEV_ARG_CAP, &len);
+    if (LDG_UNLIKELY(res != LDG_ERR_AOK)) { return res; }
+
+    if (LDG_UNLIKELY(len % (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE != 0 || len / (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE > cap)) { return LDG_ERR_FUNC_ARG_INVALID; }
+
+    res = ldg_hex_to_bytes(hex, out, len / (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE);
+    if (LDG_UNLIKELY(res != LDG_ERR_AOK)) { return res; }
+
+    *out_len = len / (uint64_t)CROSSTALK_CORE_DEV_HEX_STRIDE;
+
+    return LDG_ERR_AOK;
+}
+
+static void crosstalk_dev_fail_push(crosstalk_ctx_t *ctx, const char *what, uint32_t err_code)
+{
+    uint64_t fmt_len = 0;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_FAIL_FMT, what, err_code) != LDG_ERR_AOK) { return; }
+
+    toast_push(ctx, line);
+}
+
+static void crosstalk_verb_dev_list(crosstalk_ctx_t *ctx)
+{
+    uint64_t fmt_len = 0;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    char owner[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    const char *kind = CROSSTALK_CORE_DEV_KIND_SERIAL_TEXT;
+    const crosstalk_net_devreg_info_t *info = 0x0;
+    uint32_t cunt = 0;
+    uint32_t idx = 0;
+    uint32_t ret = 0;
+
+    ret = crosstalk_net_devreg_list(&ctx->devreg, ctx->dev_info, (uint32_t)CROSSTALK_CORE_DEV_INFO_CAP, &cunt);
+    if (ret != LDG_ERR_AOK && ret != LDG_ERR_FULL) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_LIST_TOK, ret); return; }
+
+    if (cunt == 0) { if (crosstalk_core_cmdline_out_push(&ctx->cmdline, CROSSTALK_CORE_DEV_EMPTY_TEXT) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "dev: out push failed"); } }
+
+    for (idx = 0; idx < cunt; idx++)
+    {
+        info = &ctx->dev_info[idx];
+
+        if (info->owner == (uint64_t)CROSSTALK_NET_DEVREG_OWNER_LOCAL) { if (ldg_str_rbrcpy(owner, CROSSTALK_CORE_DEV_LOCAL_TOK, (uint64_t)sizeof(owner)) != LDG_ERR_AOK) { continue; } }
+        else if (ldg_str_fmt(owner, (uint64_t)sizeof(owner), &fmt_len, CROSSTALK_CORE_DEV_OWNER_FMT, info->owner) != LDG_ERR_AOK) { continue; }
+
+        if (info->kind == (uint32_t)CROSSTALK_NET_DEVREG_KIND_HID) { kind = CROSSTALK_CORE_DEV_KIND_HID_TEXT; }
+        else if (info->kind == (uint32_t)CROSSTALK_NET_DEVREG_KIND_EXTENSION) { kind = CROSSTALK_CORE_DEV_KIND_EXTENSION_TEXT; }
+        else { kind = CROSSTALK_CORE_DEV_KIND_SERIAL_TEXT; }
+
+        if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_LIST_FMT, owner, info->id, kind, info->name, info->path) != LDG_ERR_AOK) { continue; }
+
+        if (crosstalk_core_cmdline_out_push(&ctx->cmdline, line) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "dev: out push failed"); }
+    }
+}
+
+static void crosstalk_verb_dev_open(crosstalk_ctx_t *ctx, const char *owner_text, const char *id_text)
+{
+    uint64_t fmt_len = 0;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t owner = 0;
+    uint64_t id = 0;
+    uint32_t ret = 0;
+
+    if (ctx->dev_link != (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_OPEN_TOK, LDG_ERR_BUSY); return; }
+
+    ret = crosstalk_dev_owner_parse(owner_text, &owner);
+    if (ret == LDG_ERR_AOK) { ret = ldg_str_uint_parse(id_text, (uint32_t)LDG_BASE_DEC, (uint64_t)CROSSTALK_CORE_DEV_LINE_CAP, &id); }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_net_devreg_open(&ctx->devreg, owner, (uint32_t)id, &ctx->dev_link); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_OPEN_TOK, ret); return; }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_OPEN_FMT, ctx->dev_link) == LDG_ERR_AOK) { toast_push(ctx, line); }
+}
+
+static void crosstalk_verb_dev_attach(crosstalk_ctx_t *ctx, const char *owner_text, const char *id_text)
+{
+    uint64_t fmt_len = 0;
+    char label[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    char peer_name[CROSSTALK_GAME_CHAT_NAME_CAP] = LDG_ARR_ZERO_INIT;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    uint32_t serial_sesh = UINT32_MAX;
+    uint64_t owner = 0;
+    uint64_t id = 0;
+    uint32_t ret = 0;
+
+    ret = crosstalk_dev_owner_parse(owner_text, &owner);
+    if (ret == LDG_ERR_AOK) { ret = ldg_str_uint_parse(id_text, (uint32_t)LDG_BASE_DEC, (uint64_t)CROSSTALK_CORE_DEV_LINE_CAP, &id); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_ATTACH_TOK, ret); return; }
+
+    if (crosstalk_persona_resolve(ctx, owner, peer_name, (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK || peer_name[0] == LDG_STR_TERM) { if (ldg_str_rbrcpy(peer_name, owner_text, (uint64_t)sizeof(peer_name)) != LDG_ERR_AOK) { peer_name[0] = LDG_STR_TERM; } }
+
+    if (ldg_str_fmt(label, (uint64_t)sizeof(label), &fmt_len, CROSSTALK_CORE_DEV_ATTACH_LABEL_FMT, peer_name, (uint32_t)id) != LDG_ERR_AOK) { label[0] = LDG_STR_TERM; }
+
+    if (crosstalk_eda_io_serial_attached_is(&ctx->eda.serial) == LDG_TRUTH_TRUE)
+    {
+        ret = crosstalk_eda_io_serial_detach(&ctx->eda.serial);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial detach failed"); }
+    }
+
+    ret = crosstalk_eda_io_serial_remote_attach(&ctx->eda.serial, owner, (uint32_t)id, label);
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_ATTACH_TOK, ret); return; }
+
+    crosstalk_serial_lanes_attach(ctx);
+
+    if (crosstalk_eda_ui_term_sesh_src_find(&ctx->eda.term, CROSSTALK_EDA_UI_TERM_SRC_SERIAL, &serial_sesh) != LDG_ERR_AOK) { if (crosstalk_eda_ui_term_sesh_next_get(&ctx->eda.term, &serial_sesh) != LDG_ERR_AOK) { serial_sesh = UINT32_MAX; } }
+
+    if (serial_sesh != UINT32_MAX)
+    {
+        ret = crosstalk_eda_ui_term_sesh_clear(&ctx->eda.term, serial_sesh);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term session clear failed"); }
+
+        ret = crosstalk_eda_ui_term_sesh_bind(&ctx->eda.term, serial_sesh, CROSSTALK_EDA_UI_TERM_SRC_SERIAL, 0x0, label);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term session bind failed"); }
+
+        ret = crosstalk_eda_ui_term_open_set(&ctx->eda.term, LDG_TRUTH_TRUE);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term open failed"); }
+    }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_ATTACH_FMT, label) == LDG_ERR_AOK) { toast_push(ctx, line); }
+}
+
+static void crosstalk_verb_dev_close(crosstalk_ctx_t *ctx)
+{
+    uint32_t ret = 0;
+
+    if (ctx->dev_link == (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { toast_push(ctx, CROSSTALK_CORE_DEV_NO_LINK_TEXT); return; }
+
+    ret = crosstalk_net_devreg_close(&ctx->devreg, ctx->dev_link);
+    ctx->dev_link = (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE;
+    ctx->dev_req = 0;
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_CLOSE_TOK, ret); return; }
+
+    toast_push(ctx, CROSSTALK_CORE_DEV_CLOSED_TEXT);
+}
+
+static void crosstalk_verb_dev_wr(crosstalk_ctx_t *ctx, const char *hex)
+{
+    uint64_t fmt_len = 0;
+    uint8_t bytes[CROSSTALK_CORE_DEV_BYTE_CAP] = LDG_ARR_ZERO_INIT;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t len = 0;
+    uint64_t sent = 0;
+    uint32_t ret = 0;
+
+    if (ctx->dev_link == (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { toast_push(ctx, CROSSTALK_CORE_DEV_NO_LINK_TEXT); return; }
+
+    ret = crosstalk_dev_hex_parse(hex, bytes, (uint64_t)sizeof(bytes), &len);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_net_devreg_wr(&ctx->devreg, ctx->dev_link, bytes, len, &sent); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_WR_TOK, ret); return; }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_WR_FMT, sent) == LDG_ERR_AOK) { toast_push(ctx, line); }
+}
+
+static void crosstalk_verb_dev_rd(crosstalk_ctx_t *ctx)
+{
+    uint64_t fmt_len = 0;
+    uint8_t bytes[CROSSTALK_CORE_DEV_BYTE_CAP] = LDG_ARR_ZERO_INIT;
+    char hex[CROSSTALK_CORE_DEV_BYTE_CAP * CROSSTALK_CORE_DEV_HEX_STRIDE + LDG_STR_TERM_SIZE] = LDG_ARR_ZERO_INIT;
+    char line[CROSSTALK_CORE_DEV_ARG_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t got = 0;
+    uint32_t ret = 0;
+
+    if (ctx->dev_link == (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { toast_push(ctx, CROSSTALK_CORE_DEV_NO_LINK_TEXT); return; }
+
+    ret = crosstalk_net_devreg_rd(&ctx->devreg, ctx->dev_link, bytes, (uint64_t)sizeof(bytes), &got);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_dev_hex_get(bytes, got, hex, (uint64_t)sizeof(hex)); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_RD_TOK, ret); return; }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_RD_FMT, got, hex) != LDG_ERR_AOK) { return; }
+
+    if (crosstalk_core_cmdline_out_push(&ctx->cmdline, line) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "dev: out push failed"); }
+}
+
+static void crosstalk_verb_dev_control(crosstalk_ctx_t *ctx, const char *op_text, const char *hex)
+{
+    uint64_t fmt_len = 0;
+    uint8_t bytes[CROSSTALK_CORE_DEV_BYTE_CAP] = LDG_ARR_ZERO_INIT;
+    char line[CROSSTALK_CORE_DEV_LINE_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t op = 0;
+    uint64_t len = 0;
+    uint32_t ret = 0;
+
+    if (ctx->dev_link == (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { toast_push(ctx, CROSSTALK_CORE_DEV_NO_LINK_TEXT); return; }
+
+    ret = ldg_str_uint_parse(op_text, (uint32_t)LDG_BASE_DEC, (uint64_t)CROSSTALK_CORE_DEV_LINE_CAP, &op);
+    if (ret == LDG_ERR_AOK && hex != 0x0) { ret = crosstalk_dev_hex_parse(hex, bytes, (uint64_t)sizeof(bytes), &len); }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_net_devreg_control(&ctx->devreg, ctx->dev_link, (uint32_t)op, bytes, len, &ctx->dev_req); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_CONTROL_TOK, ret); return; }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_REQ_FMT, ctx->dev_req) == LDG_ERR_AOK) { toast_push(ctx, line); }
+}
+
+static void crosstalk_verb_dev_res(crosstalk_ctx_t *ctx)
+{
+    uint64_t fmt_len = 0;
+    uint8_t bytes[CROSSTALK_CORE_DEV_BYTE_CAP] = LDG_ARR_ZERO_INIT;
+    char hex[CROSSTALK_CORE_DEV_BYTE_CAP * CROSSTALK_CORE_DEV_HEX_STRIDE + LDG_STR_TERM_SIZE] = LDG_ARR_ZERO_INIT;
+    char line[CROSSTALK_CORE_DEV_ARG_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t len = 0;
+    uint32_t res_code = 0;
+    uint32_t ret = 0;
+
+    if (ctx->dev_link == (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE) { toast_push(ctx, CROSSTALK_CORE_DEV_NO_LINK_TEXT); return; }
+
+    ret = crosstalk_net_devreg_control_res_get(&ctx->devreg, ctx->dev_link, ctx->dev_req, bytes, (uint64_t)sizeof(bytes), &len, &res_code);
+    if (ret == LDG_ERR_AGAIN) { toast_push(ctx, CROSSTALK_CORE_DEV_PENDING_TEXT); return; }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_dev_hex_get(bytes, len, hex, (uint64_t)sizeof(hex)); }
+
+    if (ret != LDG_ERR_AOK) { crosstalk_dev_fail_push(ctx, CROSSTALK_CORE_DEV_RES_TOK, ret); return; }
+
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_CORE_DEV_RES_FMT, res_code, len, hex) != LDG_ERR_AOK) { return; }
+
+    if (crosstalk_core_cmdline_out_push(&ctx->cmdline, line) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "dev: out push failed"); }
+}
+
+static void crosstalk_verb_dev(crosstalk_ctx_t *ctx, const char *arg)
+{
+    char buff[CROSSTALK_CORE_DEV_ARG_CAP] = LDG_ARR_ZERO_INIT;
+    char *word[CROSSTALK_CORE_DEV_WORD_MAX] = LDG_ARR_ZERO_INIT;
+    uint32_t cunt = 0;
+
+    if (LDG_UNLIKELY(ctx == 0x0)) { return; }
+
+    if (arg != 0x0 && ldg_str_rbrcpy(buff, arg, (uint64_t)sizeof(buff)) != LDG_ERR_AOK) { toast_push(ctx, CROSSTALK_CORE_DEV_USAGE_TEXT); return; }
+
+    if (crosstalk_dev_words_split(buff, word, &cunt) != LDG_ERR_AOK) { return; }
+
+    if (cunt == 0 || strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_LIST_TOK) == 0) { crosstalk_verb_dev_list(ctx); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_OPEN_TOK) == 0 && cunt > CROSSTALK_CORE_DEV_WORD_SECOND_AT) { crosstalk_verb_dev_open(ctx, word[CROSSTALK_CORE_DEV_WORD_FIRST_AT], word[CROSSTALK_CORE_DEV_WORD_SECOND_AT]); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_ATTACH_TOK) == 0 && cunt > CROSSTALK_CORE_DEV_WORD_SECOND_AT) { crosstalk_verb_dev_attach(ctx, word[CROSSTALK_CORE_DEV_WORD_FIRST_AT], word[CROSSTALK_CORE_DEV_WORD_SECOND_AT]); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_CLOSE_TOK) == 0) { crosstalk_verb_dev_close(ctx); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_WR_TOK) == 0 && cunt > CROSSTALK_CORE_DEV_WORD_FIRST_AT) { crosstalk_verb_dev_wr(ctx, word[CROSSTALK_CORE_DEV_WORD_FIRST_AT]); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_RD_TOK) == 0) { crosstalk_verb_dev_rd(ctx); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_CONTROL_TOK) == 0 && cunt > CROSSTALK_CORE_DEV_WORD_FIRST_AT) { crosstalk_verb_dev_control(ctx, word[CROSSTALK_CORE_DEV_WORD_FIRST_AT], cunt > CROSSTALK_CORE_DEV_WORD_SECOND_AT ? word[CROSSTALK_CORE_DEV_WORD_SECOND_AT] : 0x0); return; }
+
+    if (strcmp(word[CROSSTALK_CORE_DEV_WORD_VERB_AT], CROSSTALK_CORE_DEV_RES_TOK) == 0) { crosstalk_verb_dev_res(ctx); return; }
+
+    toast_push(ctx, CROSSTALK_CORE_DEV_USAGE_TEXT);
+}
+
 static uint32_t crosstalk_script_verb_tbl_get(const crosstalk_script_verb_t **out, uint32_t *out_cunt)
 {
     static const crosstalk_script_verb_t tbl[] = {
@@ -14092,6 +14309,7 @@ static uint32_t crosstalk_script_verb_tbl_get(const crosstalk_script_verb_t **ou
         { "emiemi", CROSSTALK_CORE_VERB_EMIEMI_ARG_MIN, CROSSTALK_CORE_VERB_EMIEMI_ARG_MAX, crosstalk_verb_emiemi, "emiemi <path>; send the file as one EMIEMI frame through the attached serial port", "@path" },
         { "fwd", CROSSTALK_CORE_VERB_FWD_ARG_MIN, CROSSTALK_CORE_VERB_FWD_ARG_MAX, crosstalk_verb_fwd, "fwd [<rx_data> <rx_rdy> <rx_ack|-> <tx_data> <tx_rdy>|off]; forward the attached serial port to and from the design signals", "off" },
         { "serial", 0x0, CROSSTALK_CORE_VERB_SERIAL_ARG_MAX, crosstalk_verb_serial, "serial [path | port@baud:parity:data:stop | value:port | \"text\":port | port:\"pattern\"[:\"action\"]]; bare serial lists ports; order encodes direction", "@path" },
+        { "dev", 0x0, CROSSTALK_CORE_VERB_DEV_ARG_MAX, crosstalk_verb_dev, CROSSTALK_CORE_DEV_USAGE_TEXT "; shared devices in the lobby, local and on other peers", "list|open|attach|close|wr|rd|control|res" },
         { "pipe", 0x0, CROSSTALK_CORE_VERB_PIPE_ARG_MAX, crosstalk_verb_pipe, "pipe [port]; drive the wire from a design port", "@sig" },
         { "gate", 0x0, 0x0, crosstalk_verb_gate, "gate; drop from the hdl simulator to the gate-level netlist", 0x0 },
         { "emu", 0x0, CROSSTALK_CORE_VERB_EMU_ARG_MAX, crosstalk_verb_emu, "emu [path|off]; run the design on its own emulator; bare emu reports what is attached", "@path|off" },
@@ -15879,7 +16097,13 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ret = crosstalk_eda_ui_wshop_publish_init(&ctx->eda.wshop_publish);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "wshop publish init failed"); }
 
-    ret = crosstalk_eda_io_serial_init(&ctx->eda.serial);
+    ret = crosstalk_net_devreg_init(&ctx->devreg, &ctx->libresteam_net);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "devreg init failed; err: %u32", ret); }
+
+    ctx->dev_link = (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE;
+    ctx->dev_req = 0;
+
+    ret = crosstalk_eda_io_serial_init(&ctx->eda.serial, &ctx->devreg);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial init failed"); }
 
     ctx->water_period_ms = (uint64_t)CROSSTALK_CORE_WATER_MIN_DEFAULT * (uint64_t)LDG_SECS_PER_MIN * (uint64_t)LDG_MS_PER_SEC;
@@ -15977,6 +16201,8 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ctx->libresteam_live = (uint8_t)(ret == LDG_ERR_AOK ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE);
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_DEBUG : LDG_LOGGING_LVL_WARN, "crosstalk: create net_init; err: %u32; libresteam: %u32", ret, (uint32_t)ctx->libresteam_live);
 
+    crosstalk_ext_cmds_reg(ctx);
+
     ctx->app_id = UINT32_MAX;
     if (ctx->libresteam_live == LDG_TRUTH_TRUE && libresteam_utils_app_id_get(&ctx->libresteam_set, &ctx->app_id) != LDG_ERR_AOK) { ctx->app_id = UINT32_MAX; }
 
@@ -16052,7 +16278,7 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ret = crosstalk_ui_window_all_close(&ctx->win_nav);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "startup window close failed"); }
 
-    if (crosstalk_game_fx_sfx_init(&ctx->game.sfx_sound) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx init failed; ui audio disabled"); }
+    if (crosstalk_game_fx_sfx_init(&ctx->game.sfx_sound, ctx->music.play) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx init failed; ui audio disabled"); }
 
     if (crosstalk_game_caption_init(&ctx->game.caption) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "caption init failed; captions disabled"); }
     else if (crosstalk_game_fx_sfx_play_cb_set(&ctx->game.sfx_sound, crosstalk_game_caption_sfx_cb, &ctx->game.caption) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx caption cb set failed"); }
@@ -18386,6 +18612,58 @@ static uint32_t crosstalk_presence_screen_get(const crosstalk_ctx_t *ctx, uint8_
     return (uint32_t)CROSSTALK_NET_PRESENCE_SCREEN_MENU;
 }
 
+#define CROSSTALK_CORE_PRESENCE_EXT_CAP 64
+#define CROSSTALK_CORE_PRESENCE_EXT_JOIN ", "
+#define CROSSTALK_CORE_PRESENCE_EXT_SLASH '/'
+
+static uint64_t crosstalk_presence_ext_stem_end_get(const char *name, uint64_t start, uint64_t end)
+{
+    const char *suffix = LIBRESTEAM_MOD_EXT;
+    uint64_t suffix_len = (uint64_t)sizeof(LIBRESTEAM_MOD_EXT) - (uint64_t)LDG_STR_TERM_SIZE;
+    uint64_t idx = 0;
+
+    if (end - start <= suffix_len) { return end; }
+
+    for (idx = 0; idx < suffix_len; idx++) { if (name[end - suffix_len + idx] != suffix[idx]) { return end; } }
+
+    return end - suffix_len;
+}
+
+static void crosstalk_presence_ext_get(const crosstalk_ctx_t *ctx, char *out, uint64_t out_cap)
+{
+    const libresteam_mod_host_t *mods = (const libresteam_mod_host_t *)ctx->libresteam_set.mods;
+    const char *join = CROSSTALK_CORE_PRESENCE_EXT_JOIN;
+    const char *name = 0x0;
+    uint64_t at = 0;
+    uint64_t start = 0;
+    uint64_t end = 0;
+    uint64_t idx = 0;
+    uint32_t mod_idx = 0;
+
+    out[0] = LDG_STR_TERM;
+
+    if (mods == 0x0) { return; }
+
+    for (mod_idx = 0; mod_idx < mods->mod_cunt && mod_idx < (uint32_t)LIBRESTEAM_MOD_MAX; mod_idx++)
+    {
+        name = mods->mod[mod_idx].name;
+        if (mods->mod[mod_idx].stopped == LDG_TRUTH_TRUE || name[0] == LDG_STR_TERM) { continue; }
+
+        start = 0;
+        for (end = 0; end < (uint64_t)LIBRESTEAM_MOD_NAME_MAX && name[end] != LDG_STR_TERM; end++) { if (name[end] == LDG_ASCII_BSLASH || name[end] == CROSSTALK_CORE_PRESENCE_EXT_SLASH) { start = end; } }
+
+        if (name[start] == LDG_ASCII_BSLASH || name[start] == CROSSTALK_CORE_PRESENCE_EXT_SLASH) { start++; }
+
+        end = crosstalk_presence_ext_stem_end_get(name, start, end);
+
+        if (at != 0) { for (idx = 0; join[idx] != LDG_STR_TERM && at + (uint64_t)LDG_STR_TERM_SIZE < out_cap; idx++) { out[at++] = join[idx]; } }
+
+        for (idx = start; idx < end && at + (uint64_t)LDG_STR_TERM_SIZE < out_cap; idx++) { out[at++] = name[idx]; }
+    }
+
+    out[at] = LDG_STR_TERM;
+}
+
 static void crosstalk_presence_sync(crosstalk_ctx_t *ctx)
 {
     uint64_t fmt_len = 0;
@@ -18398,6 +18676,7 @@ static void crosstalk_presence_sync(crosstalk_ctx_t *ctx)
     char state_line[CROSSTALK_CORE_STATE_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
     char now_playing[CROSSTALK_CORE_MUSIC_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
     char music_line[CROSSTALK_CORE_MUSIC_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
+    char ext_line[CROSSTALK_CORE_PRESENCE_EXT_CAP] = LDG_ARR_ZERO_INIT;
     uint32_t ret = 0;
 
     if (ctx->discord_live == LDG_TRUTH_TRUE) { if (in_lobby == LDG_TRUTH_TRUE) { crosstalk_net_discord_lobby_join(&ctx->discord, lobby_id); }
@@ -18415,8 +18694,11 @@ static void crosstalk_presence_sync(crosstalk_ctx_t *ctx)
     desc.op = op_line;
     desc.att = att_line;
     desc.state = state_line;
+    crosstalk_presence_ext_get(ctx, ext_line, (uint64_t)sizeof(ext_line));
+
     desc.music = music_line;
     desc.kbd = ctx->kbd_name;
+    desc.ext = ext_line;
     desc.lobby_id = lobby_id;
     desc.screen = crosstalk_presence_screen_get(ctx, in_lobby);
     desc.members = crosstalk_net_libresteam_lobby_member_cunt_get(&ctx->libresteam_net);
@@ -18452,6 +18734,9 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             crosstalk_net_inventory_poll(&ctx->inventory);
             crosstalk_net_wshop_poll(&ctx->wshop);
         }
+
+        ret = crosstalk_net_devreg_tick(&ctx->devreg, ctx->time);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_INIT)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "devreg: tick failed; err: %u32", ret); }
 
         crosstalk_wshop_upload_watch(ctx);
         crosstalk_friend_started_tick(ctx);
@@ -18769,7 +19054,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         uint16_t channel_cunt = 0;
         uint16_t bit_depth = 0;
 
-        if (ldg_audio_play_status_get(&play_st) == LDG_ERR_AOK && ldg_audio_play_fmt_get(&rate, &channel_cunt, &bit_depth) == LDG_ERR_AOK && rate > 0) { if (play_st.state == LDG_AUDIO_PLAY_STATE_IDLE) { ctx->extras_playing = LDG_TRUTH_FALSE; }
+        if (ldg_audio_play_status_get(ctx->music.play, &play_st) == LDG_ERR_AOK && ldg_audio_play_fmt_get(ctx->music.play, &rate, &channel_cunt, &bit_depth) == LDG_ERR_AOK && rate > 0) { if (play_st.state == LDG_AUDIO_PLAY_STATE_IDLE) { ctx->extras_playing = LDG_TRUTH_FALSE; }
             else { ctx->caption_clk = (uint64_t)play_st.frame_pos / (uint64_t)rate * LDG_MS_PER_SEC + (uint64_t)play_st.frame_pos % (uint64_t)rate * LDG_MS_PER_SEC / (uint64_t)rate; } }
     }
 
@@ -20690,6 +20975,8 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
 
     if (LDG_UNLIKELY(crosstalk_eda_io_serial_shutdown(&ctx->eda.serial) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial shutdown failed"); }
 
+    if (LDG_UNLIKELY(crosstalk_net_devreg_shutdown(&ctx->devreg) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "devreg shutdown failed"); }
+
     if (LDG_UNLIKELY(crosstalk_core_scan_shutdown(&ctx->scan) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scan shutdown failed"); }
 
     if (LDG_UNLIKELY(crosstalk_eda_io_midi_shutdown(&ctx->eda.midi) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "midi shutdown failed"); }
@@ -20741,6 +21028,10 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
     if (LDG_UNLIKELY(crosstalk_game_fx_sfx_shutdown(&ctx->game.sfx_sound) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx shutdown failed"); }
 
     crosstalk_shutdown_mark("sfx", &mark);
+
+    if (LDG_UNLIKELY(crosstalk_game_music_shutdown(&ctx->music) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "music shutdown failed"); }
+
+    crosstalk_shutdown_mark("music", &mark);
 
     ldg_audio_shutdown();
 

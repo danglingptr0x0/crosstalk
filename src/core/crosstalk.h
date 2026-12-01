@@ -65,6 +65,7 @@
 #include "net/libresteam.h"
 #include "net/wire.h"
 #include "net/relay.h"
+#include "net/devreg/devreg.h"
 #include "net/discord.h"
 #include "net/inventory/inventory.h"
 #include "net/wshop/wshop.h"
@@ -342,7 +343,9 @@
 #define CROSSTALK_CORE_SERIAL_ACCESS_TIMEOUT ((uint64_t)15 * LDG_MS_PER_SEC)
 #define CROSSTALK_CORE_SERIAL_ACCESS_ON_FMT "%.63s put %.63s on the horn for the session"
 #define CROSSTALK_CORE_SERIAL_ACCESS_OFF_FMT "%.63s hung up %.63s"
-#define CROSSTALK_CORE_SERIAL_ACCESS_QUIET_TEXT "the shared serial device went quiet; detached"
+#define CROSSTALK_CORE_SERIAL_ACCESS_QUIET_TEXT "the shared serial device stopped responding; detached"
+#define CROSSTALK_CORE_DEV_INFO_CAP (CROSSTALK_NET_DEVREG_LOCAL_CAP + CROSSTALK_NET_DEVREG_REMOTE_CAP)
+#define CROSSTALK_CORE_DEV_PEER_TEXT "peer"
 #define CROSSTALK_CORE_MP_HOST_RETRY_CUNT 5
 #define CROSSTALK_CORE_MP_HOST_RETRY LDG_MS_PER_SEC
 #define CROSSTALK_CORE_MP_HOST_FAIL_TEXT "hosting failed; Steam is still connecting; pressing host again retries"
@@ -1225,9 +1228,10 @@ typedef struct crosstalk_ctx
     uint8_t conf_on;
     uint8_t lobby_member_pudding[5];
     uint64_t mp_host_retry_next;
-    uint64_t serial_access_last;
-    uint64_t serial_access_grant_next;
-    uint64_t serial_access_owner;
+    crosstalk_net_devreg_t devreg;
+    crosstalk_net_devreg_info_t dev_info[CROSSTALK_CORE_DEV_INFO_CAP];
+    uint32_t dev_link;
+    uint32_t dev_req;
     crosstalk_game_chat_ctx_t chat;
     crosstalk_game_hub_ctx_t hub;
     crosstalk_game_music_ctx_t music;

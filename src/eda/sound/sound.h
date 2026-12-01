@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include <dangling/audio/audio.h>
 #include <dangling/core/types.h>
 
 #define CROSSTALK_EDA_SOUND_ERR_RATE 910
@@ -31,6 +32,7 @@ typedef struct crosstalk_eda_sound_ctx
     ldg_byte_t pcm[CROSSTALK_EDA_SOUND_PCM_CAP];
     ldg_byte_t blob[CROSSTALK_EDA_SOUND_BLOB_CAP];
     char port[CROSSTALK_EDA_SOUND_PORT_CAP];
+    ldg_audio_dev_t dev;
     uint64_t produced;
     uint64_t pulled;
     uint64_t dropped;

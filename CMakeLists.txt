@@ -33,7 +33,6 @@ if(NOT CROSSTALK_GIT_SHA)
 endif()
 message(STATUS "git sha: ${CROSSTALK_GIT_SHA}")
 
-set(STEAM_SDK "$ENV{HOME}/git/libdangling/steamworks_sdk/sdk")
 set(CROSSTALK_LIBRESTEAM_PREFIX "" CACHE PATH "LibreSteam install prefix holding include/ and lib/")
 
 set(DISCORD_SDK_REV "1.10.18247")
@@ -163,6 +162,9 @@ set(CROSSTALK_SRC_ALL
     src/game/save.c
     src/game/settings.c
     src/game/settings_menu.c
+    src/net/devreg/devreg.c
+    src/net/devreg/hid.c
+    src/net/devreg/serial.c
     src/net/discord.c
     src/net/inventory/inventory.c
     src/net/presence.c
@@ -189,6 +191,7 @@ endif()
 add_executable(crosstalk ${CROSSTALK_SRC})
 target_include_directories(crosstalk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(crosstalk PRIVATE CROSSTALK_GIT_SHA=${CROSSTALK_GIT_SHA})
+set_target_properties(crosstalk PROPERTIES STD_YESREALLYDONOTSTRIPTHISWINDOWSBINARY ON)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a;.dll.a")
@@ -290,7 +293,6 @@ file(GENERATE
     CONTENT "root ${CMAKE_CURRENT_SOURCE_DIR}
 bin ${CMAKE_BINARY_DIR}
 tgt ${CMAKE_C_COMPILER_TARGET}
-steam ${STEAM_SDK}
 ldginc ${CROSSTALK_DANGLING_INC}
 ldglib ${CROSSTALK_DANGLING_LIB}
 out $<TARGET_FILE_NAME:crosstalk>

@@ -117,7 +117,9 @@ uint32_t crosstalk_emu_audio_stop(crosstalk_emu_audio_ctx_t *ctx)
 
     if (ctx->streaming != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
 
-    if (ldg_audio_sink_pcm_close() != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu pcm sink close failed"); }
+    if (ldg_audio_sink_pcm_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu pcm sink close failed"); }
+
+    if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu dev close failed"); }
 
     ctx->streaming = LDG_TRUTH_FALSE;
     ctx->live = LDG_TRUTH_FALSE;
@@ -146,20 +148,32 @@ static uint32_t audio_start(crosstalk_emu_audio_ctx_t *ctx, uint32_t rate)
     ret = crosstalk_emu_audio_stop(ctx);
     if (ret != LDG_ERR_AOK) { return ret; }
 
-    ret = ldg_audio_sink_pcm_open(rate, (uint16_t)CROSSTALK_EMU_AUDIO_CHANNEL_CUNT, (uint16_t)CROSSTALK_EMU_AUDIO_BIT_DEPTH);
+    ret = ldg_audio_dev_open((uint32_t)LDG_AUDIO_DEV_ID_DEFAULT, &ctx->dev);
     if (ret != LDG_ERR_AOK)
     {
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu audio: pcm sink open failed; rate: %u32; err: %u32", rate, ret);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu audio: dev open failed; err: %u32", ret);
 
         return CROSSTALK_EMU_AUDIO_ERR_OPEN;
     }
 
-    ret = ldg_audio_sink_pcm_src_set(crosstalk_emu_audio_frames_pull, ctx);
+    ret = ldg_audio_sink_pcm_open(&ctx->dev, rate, (uint16_t)CROSSTALK_EMU_AUDIO_CHANNEL_CUNT, (uint16_t)CROSSTALK_EMU_AUDIO_BIT_DEPTH);
+    if (ret != LDG_ERR_AOK)
+    {
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu audio: pcm sink open failed; rate: %u32; err: %u32", rate, ret);
+
+        if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu dev close failed"); }
+
+        return CROSSTALK_EMU_AUDIO_ERR_OPEN;
+    }
+
+    ret = ldg_audio_sink_pcm_src_set(&ctx->dev, crosstalk_emu_audio_frames_pull, ctx);
     if (ret != LDG_ERR_AOK)
     {
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu audio: pcm src bind failed; err: %u32", ret);
 
-        if (ldg_audio_sink_pcm_close() != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu pcm sink close failed"); }
+        if (ldg_audio_sink_pcm_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu pcm sink close failed"); }
+
+        if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "emu dev close failed"); }
 
         return CROSSTALK_EMU_AUDIO_ERR_OPEN;
     }

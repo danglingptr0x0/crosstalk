@@ -29,6 +29,7 @@ typedef struct crosstalk_net_presence_desc
     const char *state;
     const char *music;
     const char *kbd;
+    const char *ext;
     uint64_t lobby_id;
     uint64_t group_id;
     uint64_t connect_lobby_id;

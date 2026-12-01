@@ -38,8 +38,6 @@ typedef enum crosstalk_net_wire_kind
     CROSSTALK_NET_WIRE_KIND_ATTACK,
     CROSSTALK_NET_WIRE_KIND_IDENT,
     CROSSTALK_NET_WIRE_KIND_PEER_STATE,
-    CROSSTALK_NET_WIRE_KIND_SERIAL_CTL,
-    CROSSTALK_NET_WIRE_KIND_SERIAL_DATA,
     CROSSTALK_NET_WIRE_KIND_REMOTE_REQ,
     CROSSTALK_NET_WIRE_KIND_REMOTE_RESP,
     CROSSTALK_NET_WIRE_KIND_REMOTE_WR,
@@ -48,7 +46,14 @@ typedef enum crosstalk_net_wire_kind
     CROSSTALK_NET_WIRE_KIND_REMOTE_TERM_IN,
     CROSSTALK_NET_WIRE_KIND_REMOTE_CMDLINE_IN,
     CROSSTALK_NET_WIRE_KIND_REMOTE_CMDLINE_OUT,
-    CROSSTALK_NET_WIRE_KIND_REMOTE_WIN_IN
+    CROSSTALK_NET_WIRE_KIND_REMOTE_WIN_IN,
+    CROSSTALK_NET_WIRE_KIND_DEV_LIST,
+    CROSSTALK_NET_WIRE_KIND_DEV_OPEN,
+    CROSSTALK_NET_WIRE_KIND_DEV_OPEN_RESP,
+    CROSSTALK_NET_WIRE_KIND_DEV_CLOSE,
+    CROSSTALK_NET_WIRE_KIND_DEV_DATA,
+    CROSSTALK_NET_WIRE_KIND_DEV_CONTROL,
+    CROSSTALK_NET_WIRE_KIND_DEV_CONTROL_RESP
 } crosstalk_net_wire_kind_t;
 
 #define CROSSTALK_NET_WIRE_REMOTE_SESH_CAP 8
@@ -109,29 +114,6 @@ typedef struct crosstalk_net_wire_remote_win
     uint32_t op;
     uint32_t dir;
 } crosstalk_net_wire_remote_win_t;
-
-#define CROSSTALK_NET_WIRE_SERIAL_ID_CAP 192
-#define CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP 512
-#define CROSSTALK_NET_WIRE_SERIAL_CTL_GRANT 0
-#define CROSSTALK_NET_WIRE_SERIAL_CTL_REVOKE 1
-#define CROSSTALK_NET_WIRE_SERIAL_DIR_RX 0
-#define CROSSTALK_NET_WIRE_SERIAL_DIR_TX 1
-
-typedef struct crosstalk_net_wire_serial_ctl
-{
-    uint32_t op;
-    uint8_t pudding[4];
-    char id[CROSSTALK_NET_WIRE_SERIAL_ID_CAP];
-} crosstalk_net_wire_serial_ctl_t;
-
-typedef struct crosstalk_net_wire_serial_data
-{
-    uint32_t dir;
-    uint32_t len;
-    uint8_t bytes[CROSSTALK_NET_WIRE_SERIAL_CHUNK_CAP];
-} crosstalk_net_wire_serial_data_t;
-
-#define CROSSTALK_NET_WIRE_SERIAL_DATA_HDR_SIZE (sizeof(uint32_t) * 0x2)
 
 typedef struct crosstalk_net_wire_ident
 {

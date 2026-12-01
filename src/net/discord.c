@@ -1268,14 +1268,23 @@ static void crosstalk_net_discord_presence_flush(crosstalk_net_discord_ctx_t *ct
         Discord_Activity_SetDetails(&activity, &text);
     }
 
-    if (ctx->presence.state[0] != LDG_STR_TERM || ctx->presence.music[0] != LDG_STR_TERM || ctx->presence.activity[0] != LDG_STR_TERM)
+    if (ctx->presence.state[0] != LDG_STR_TERM || ctx->presence.music[0] != LDG_STR_TERM || ctx->presence.activity[0] != LDG_STR_TERM || ctx->presence.ext[0] != LDG_STR_TERM)
     {
         char state_out[CROSSTALK_NET_DISCORD_STATE_CAP] = LDG_ARR_ZERO_INIT;
+        char ext_out[CROSSTALK_NET_DISCORD_STATE_CAP] = LDG_ARR_ZERO_INIT;
         const char *base = (ctx->presence.activity[0] != LDG_STR_TERM) ? ctx->presence.activity : ctx->presence.state;
 
         if (ctx->presence.music[0] == LDG_STR_TERM) { if (ldg_str_fmt(state_out, (uint64_t)sizeof(state_out), &fmt_len, "%.127s", base) != LDG_ERR_AOK) { *(state_out) = LDG_STR_TERM; } }
         else if (base[0] == LDG_STR_TERM) { if (ldg_str_fmt(state_out, (uint64_t)sizeof(state_out), &fmt_len, "%.127s", ctx->presence.music) != LDG_ERR_AOK) { *(state_out) = LDG_STR_TERM; } }
         else { if (ldg_str_fmt(state_out, (uint64_t)sizeof(state_out), &fmt_len, "%.29s" CROSSTALK_NET_DISCORD_MUSIC_SEP "%.94s", base, ctx->presence.music) != LDG_ERR_AOK) { *(state_out) = LDG_STR_TERM; } }
+
+        if (ctx->presence.ext[0] != LDG_STR_TERM)
+        {
+            if (state_out[0] == LDG_STR_TERM) { if (ldg_str_fmt(ext_out, (uint64_t)sizeof(ext_out), &fmt_len, CROSSTALK_NET_DISCORD_EXT_PREFIX "%.63s", ctx->presence.ext) != LDG_ERR_AOK) { *(ext_out) = LDG_STR_TERM; } }
+            else { if (ldg_str_fmt(ext_out, (uint64_t)sizeof(ext_out), &fmt_len, "%.53s" CROSSTALK_NET_DISCORD_MUSIC_SEP CROSSTALK_NET_DISCORD_EXT_PREFIX "%.63s", state_out, ctx->presence.ext) != LDG_ERR_AOK) { *(ext_out) = LDG_STR_TERM; } }
+
+            if (ext_out[0] != LDG_STR_TERM && ldg_str_rbrcpy(state_out, ext_out, (uint64_t)sizeof(state_out)) != LDG_ERR_AOK) { *(state_out) = LDG_STR_TERM; }
+        }
 
         crosstalk_net_discord_str_make(state_out, &text);
         Discord_Activity_SetState(&activity, &text);
@@ -2080,6 +2089,7 @@ uint32_t crosstalk_net_discord_presence_push(void *backend_ctx, const crosstalk_
 
         ctx->presence.activity[0] = LDG_STR_TERM;
         ctx->presence.music[0] = LDG_STR_TERM;
+        ctx->presence.ext[0] = LDG_STR_TERM;
         ctx->presence.paused = LDG_TRUTH_FALSE;
 
         return LDG_ERR_AOK;
@@ -2100,6 +2110,14 @@ uint32_t crosstalk_net_discord_presence_push(void *backend_ctx, const crosstalk_
     {
         ret = ldg_str_rbrcpy(ctx->presence.kbd, desc->kbd, (uint64_t)sizeof(ctx->presence.kbd));
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC) { ctx->presence.kbd[0] = LDG_STR_TERM; }
+    }
+
+    ctx->presence.ext[0] = LDG_STR_TERM;
+
+    if (desc->ext != 0x0 && desc->ext[0] != LDG_STR_TERM)
+    {
+        ret = ldg_str_rbrcpy(ctx->presence.ext, desc->ext, (uint64_t)sizeof(ctx->presence.ext));
+        if (ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC) { ctx->presence.ext[0] = LDG_STR_TERM; }
     }
 
     switch (desc->screen)

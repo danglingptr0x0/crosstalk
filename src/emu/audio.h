@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include <dangling/audio/audio.h>
 #include <dangling/core/macros.h>
 #include <dangling/core/types.h>
 
@@ -27,6 +28,7 @@
 typedef struct crosstalk_emu_audio_ctx
 {
     uint16_t ring[CROSSTALK_EMU_AUDIO_RING_CAP];
+    ldg_audio_dev_t dev;
     uint64_t curr;
     uint64_t produced;
     uint64_t pulled;

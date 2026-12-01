@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include <dangling/audio/audio.h>
 #include <dangling/core/macros.h>
 #include <dangling/sys/info.h>
 #include <dangling/term/render.h>
@@ -85,6 +86,7 @@ typedef struct crosstalk_game_music_ctx
     ldg_sys_media_info_t sesh[CROSSTALK_GAME_MUSIC_SESH_CAP];
     crosstalk_game_music_stat_t stat[CROSSTALK_GAME_MUSIC_STAT_CAP];
     const libresteam_backend_set_t *set;
+    ldg_audio_play_t *play;
     uint64_t poll_next;
     uint64_t len;
     uint64_t pos;
@@ -106,6 +108,7 @@ typedef struct crosstalk_game_music_ctx
 } crosstalk_game_music_ctx_t;
 
 uint32_t crosstalk_game_music_init(crosstalk_game_music_ctx_t *ctx, const libresteam_backend_set_t *set);
+uint32_t crosstalk_game_music_shutdown(crosstalk_game_music_ctx_t *ctx);
 uint32_t crosstalk_game_music_src_set(crosstalk_game_music_ctx_t *ctx, uint8_t src);
 uint32_t crosstalk_game_music_tick(crosstalk_game_music_ctx_t *ctx, uint64_t dt);
 uint8_t crosstalk_game_music_poll_due_is(const crosstalk_game_music_ctx_t *ctx);

@@ -27,6 +27,7 @@ typedef uint32_t (*crosstalk_game_fx_sfx_play_cb_t)(void *user, crosstalk_game_f
 
 typedef struct crosstalk_game_fx_sfx_ctx
 {
+    ldg_audio_dev_t dev;
     ldg_audio_mix_t *mix;
     crosstalk_game_fx_sfx_play_cb_t play_cb;
     void *play_cb_user;
@@ -53,7 +54,7 @@ typedef struct crosstalk_game_fx_sfx_ctx
     uint8_t pudding[4];
 } crosstalk_game_fx_sfx_ctx_t;
 
-uint32_t crosstalk_game_fx_sfx_init(crosstalk_game_fx_sfx_ctx_t *ctx);
+uint32_t crosstalk_game_fx_sfx_init(crosstalk_game_fx_sfx_ctx_t *ctx, ldg_audio_play_t *player);
 uint32_t crosstalk_game_fx_sfx_shutdown(crosstalk_game_fx_sfx_ctx_t *ctx);
 uint32_t crosstalk_game_fx_sfx_play_cb_set(crosstalk_game_fx_sfx_ctx_t *ctx, crosstalk_game_fx_sfx_play_cb_t cb, void *user);
 uint32_t crosstalk_game_fx_sfx_rotary_play(crosstalk_game_fx_sfx_ctx_t *ctx, crosstalk_game_fx_sfx_rotary_dir_t dir);

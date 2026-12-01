@@ -7,6 +7,7 @@
 #include <dangling/io/serial.h>
 
 #include "eda/ic/fpga/fpga.h"
+#include "net/devreg/devreg.h"
 
 #define CROSSTALK_EDA_IO_SERIAL_ERR_ATTACHED 920
 #define CROSSTALK_EDA_IO_SERIAL_ERR_NOT_ATTACHED 921
@@ -52,7 +53,7 @@ typedef struct crosstalk_eda_io_serial_ctx
     ldg_io_serial_port_t port[LDG_IO_SERIAL_PORT_MAX];
     ldg_io_serial_port_t prev[LDG_IO_SERIAL_PORT_MAX];
     crosstalk_eda_io_serial_event_t event[CROSSTALK_EDA_IO_SERIAL_EVENT_MAX];
-    ldg_io_serial_t link;
+    crosstalk_net_devreg_t *devreg;
     ldg_io_serial_conf_t conf;
     uint64_t poll_acc;
     uint64_t port_cunt;
@@ -64,6 +65,7 @@ typedef struct crosstalk_eda_io_serial_ctx
     uint64_t fwd_tx_dropped;
     uint64_t fwd_tx_dropped_seen;
     uint32_t event_cunt;
+    uint32_t dev_link;
     uint32_t tx_len;
     uint32_t rx_len;
     uint32_t fwd_gen;
@@ -93,10 +95,10 @@ typedef struct crosstalk_eda_io_serial_ctx
     uint8_t fwd_ck;
     uint8_t fwd_live;
     uint8_t fwd_abi_ck;
-    uint8_t pudding[3];
+    uint8_t pudding[7];
 } crosstalk_eda_io_serial_ctx_t;
 
-uint32_t crosstalk_eda_io_serial_init(crosstalk_eda_io_serial_ctx_t *ctx);
+uint32_t crosstalk_eda_io_serial_init(crosstalk_eda_io_serial_ctx_t *ctx, crosstalk_net_devreg_t *devreg);
 uint32_t crosstalk_eda_io_serial_shutdown(crosstalk_eda_io_serial_ctx_t *ctx);
 uint32_t crosstalk_eda_io_serial_poll(crosstalk_eda_io_serial_ctx_t *ctx, uint64_t dt);
 uint32_t crosstalk_eda_io_serial_events_drain(crosstalk_eda_io_serial_ctx_t *ctx, crosstalk_eda_io_serial_event_t *out, uint32_t cap, uint32_t *out_cunt);
@@ -108,9 +110,7 @@ uint32_t crosstalk_eda_io_serial_tx_put(crosstalk_eda_io_serial_ctx_t *ctx, cons
 uint32_t crosstalk_eda_io_serial_sink_cb(void *user, const uint8_t *bytes, uint32_t len);
 uint32_t crosstalk_eda_io_serial_conf_apply(crosstalk_eda_io_serial_ctx_t *ctx, const ldg_io_serial_conf_t *conf);
 uint32_t crosstalk_eda_io_serial_id_tail_get(const char *id, const char **out);
-uint32_t crosstalk_eda_io_serial_remote_attach(crosstalk_eda_io_serial_ctx_t *ctx, const char *id);
-uint32_t crosstalk_eda_io_serial_remote_rx_put(crosstalk_eda_io_serial_ctx_t *ctx, const uint8_t *bytes, uint32_t len);
-uint32_t crosstalk_eda_io_serial_remote_tx_take(crosstalk_eda_io_serial_ctx_t *ctx, uint8_t *out, uint32_t cap, uint32_t *out_len);
+uint32_t crosstalk_eda_io_serial_remote_attach(crosstalk_eda_io_serial_ctx_t *ctx, uint64_t owner, uint32_t id, const char *label);
 uint32_t crosstalk_eda_io_serial_fwd_set(crosstalk_eda_io_serial_ctx_t *ctx, const char *rx_data, const char *rx_rdy, const char *rx_ack, const char *tx_data, const char *tx_rdy);
 uint32_t crosstalk_eda_io_serial_fwd_clear(crosstalk_eda_io_serial_ctx_t *ctx);
 uint32_t crosstalk_eda_io_serial_fwd_tick(crosstalk_eda_io_serial_ctx_t *ctx, crosstalk_eda_ic_fpga_ctx_t *fpga, crosstalk_eda_io_receptacle_ctx_t *receptacle, uint32_t slot_idx);

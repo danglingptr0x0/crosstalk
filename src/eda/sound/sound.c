@@ -197,19 +197,31 @@ uint32_t crosstalk_eda_sound_stream_start(crosstalk_eda_sound_ctx_t *ctx)
         if (ret != LDG_ERR_AOK) { return ret; }
     }
 
-    ret = ldg_audio_sink_pcm_open(ctx->rate, (uint16_t)CROSSTALK_EDA_SOUND_CHANNEL_CUNT, (uint16_t)CROSSTALK_EDA_SOUND_BIT_DEPTH);
+    ret = ldg_audio_dev_open((uint32_t)LDG_AUDIO_DEV_ID_DEFAULT, &ctx->dev);
     if (ret != LDG_ERR_AOK)
     {
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: pcm sink open failed; rate: %u32; err: %u32", ctx->rate, ret);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: dev open failed; err: %u32", ret);
         return ret;
     }
 
-    ret = ldg_audio_sink_pcm_src_set(crosstalk_eda_sound_frames_pull, ctx);
+    ret = ldg_audio_sink_pcm_open(&ctx->dev, ctx->rate, (uint16_t)CROSSTALK_EDA_SOUND_CHANNEL_CUNT, (uint16_t)CROSSTALK_EDA_SOUND_BIT_DEPTH);
+    if (ret != LDG_ERR_AOK)
+    {
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: pcm sink open failed; rate: %u32; err: %u32", ctx->rate, ret);
+
+        if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: dev close failed"); }
+
+        return ret;
+    }
+
+    ret = ldg_audio_sink_pcm_src_set(&ctx->dev, crosstalk_eda_sound_frames_pull, ctx);
     if (ret != LDG_ERR_AOK)
     {
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: pcm src bind failed; err: %u32", ret);
 
-        if (ldg_audio_sink_pcm_close() != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "pcm sink close failed"); }
+        if (ldg_audio_sink_pcm_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "pcm sink close failed"); }
+
+        if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: dev close failed"); }
 
         return ret;
     }
@@ -260,8 +272,10 @@ uint32_t crosstalk_eda_sound_stream_stop(crosstalk_eda_sound_ctx_t *ctx)
 
     ctx->streaming = LDG_TRUTH_FALSE;
 
-    ret = ldg_audio_sink_pcm_close();
+    ret = ldg_audio_sink_pcm_close(&ctx->dev);
     if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: pcm sink close failed; err: %u32", ret); }
+
+    if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound: dev close failed"); }
 
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "sound: pass-through closed; pulled: %u64; underrun: %u64; dropped: %u64", ctx->pulled, ctx->underrun, ctx->dropped);
 

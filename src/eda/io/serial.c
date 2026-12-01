@@ -6,11 +6,19 @@
 #include <dangling/core/bits.h>
 #include <dangling/core/err.h>
 #include <dangling/core/macros.h>
+#include <dangling/mem/cpy.h>
 #include <dangling/str/str.h>
 #include <dangling/logging/logging.h>
 
 #include "core/log.h"
 #include "eda/io/serial.h"
+
+#define SERIAL_CONF_FIELD_CUNT 5
+#define SERIAL_CONF_BAUD_AT 0
+#define SERIAL_CONF_DATA_AT 1
+#define SERIAL_CONF_PARITY_AT 2
+#define SERIAL_CONF_STOP_AT 3
+#define SERIAL_CONF_FLOW_AT 4
 
 static uint8_t serial_id_match_is(const ldg_io_serial_port_t *lhs, const ldg_io_serial_port_t *rhs)
 {
@@ -51,11 +59,30 @@ static uint32_t serial_event_push(crosstalk_eda_io_serial_ctx_t *ctx, const ldg_
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_io_serial_init(crosstalk_eda_io_serial_ctx_t *ctx)
+static uint32_t serial_conf_send(crosstalk_eda_io_serial_ctx_t *ctx)
+{
+    uint32_t field[SERIAL_CONF_FIELD_CUNT] = LDG_ARR_ZERO_INIT;
+    uint8_t buff[CROSSTALK_NET_DEVREG_SERIAL_CONF_LEN] = LDG_ARR_ZERO_INIT;
+    uint32_t req = 0;
+    uint32_t res = 0;
+
+    field[SERIAL_CONF_BAUD_AT] = (uint32_t)ctx->conf.baud;
+    field[SERIAL_CONF_DATA_AT] = (uint32_t)ctx->conf.data;
+    field[SERIAL_CONF_PARITY_AT] = (uint32_t)ctx->conf.parity;
+    field[SERIAL_CONF_STOP_AT] = (uint32_t)ctx->conf.stop;
+    field[SERIAL_CONF_FLOW_AT] = (uint32_t)ctx->conf.flow;
+
+    res = ldg_mem_cpy(buff, field, (uint64_t)sizeof(buff));
+    if (LDG_UNLIKELY(res != LDG_ERR_AOK)) { return res; }
+
+    return crosstalk_net_devreg_control(ctx->devreg, ctx->dev_link, (uint32_t)CROSSTALK_NET_DEVREG_CONTROL_SERIAL_CONF, buff, (uint64_t)sizeof(buff), &req);
+}
+
+uint32_t crosstalk_eda_io_serial_init(crosstalk_eda_io_serial_ctx_t *ctx, crosstalk_net_devreg_t *devreg)
 {
     uint32_t ret = 0;
 
-    if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    if (LDG_UNLIKELY(ctx == 0x0 || devreg == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     memset(ctx, 0x0, sizeof(*ctx));
 
@@ -64,7 +91,8 @@ uint32_t crosstalk_eda_io_serial_init(crosstalk_eda_io_serial_ctx_t *ctx)
 
     ctx->conf.baud = LDG_IO_SERIAL_BAUD_9600;
 
-    ctx->link.handle = LDG_IO_SERIAL_HANDLE_NONE;
+    ctx->devreg = devreg;
+    ctx->dev_link = (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE;
 
     ret = crosstalk_eda_io_serial_fwd_set(ctx, CROSSTALK_EDA_IO_SERIAL_FWD_RX_DATA_DEFAULT, CROSSTALK_EDA_IO_SERIAL_FWD_RX_RDY_DEFAULT, CROSSTALK_EDA_IO_SERIAL_FWD_RX_ACK_DEFAULT, CROSSTALK_EDA_IO_SERIAL_FWD_TX_DATA_DEFAULT, CROSSTALK_EDA_IO_SERIAL_FWD_TX_RDY_DEFAULT);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
@@ -78,7 +106,7 @@ uint32_t crosstalk_eda_io_serial_shutdown(crosstalk_eda_io_serial_ctx_t *ctx)
 {
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    if (ctx->attached == LDG_TRUTH_TRUE) { if (ldg_io_serial_close(&ctx->link) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial close failed"); } }
+    if (ctx->attached == LDG_TRUTH_TRUE) { if (crosstalk_net_devreg_close(ctx->devreg, ctx->dev_link) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial close failed"); } }
 
     memset(ctx, 0x0, sizeof(*ctx));
 
@@ -177,6 +205,7 @@ uint32_t crosstalk_eda_io_serial_ports_get(const crosstalk_eda_io_serial_ctx_t *
 uint32_t crosstalk_eda_io_serial_attach(crosstalk_eda_io_serial_ctx_t *ctx, const char *path)
 {
     uint64_t idx = 0;
+    uint32_t id = 0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0 || path == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
@@ -185,12 +214,17 @@ uint32_t crosstalk_eda_io_serial_attach(crosstalk_eda_io_serial_ctx_t *ctx, cons
 
     if (ctx->attached == LDG_TRUTH_TRUE) { return CROSSTALK_EDA_IO_SERIAL_ERR_ATTACHED; }
 
-    ret = ldg_io_serial_open(path, &ctx->conf, &ctx->link);
+    ret = crosstalk_net_devreg_local_find(ctx->devreg, (uint32_t)CROSSTALK_NET_DEVREG_KIND_SERIAL, path, &id);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_net_devreg_open(ctx->devreg, (uint64_t)CROSSTALK_NET_DEVREG_OWNER_LOCAL, id, &ctx->dev_link); }
+
     if (ret != LDG_ERR_AOK)
     {
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: open failed; path: %.63s; err: %u32", path, ret);
         return ret;
     }
+
+    ret = serial_conf_send(ctx);
+    if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: conf send failed; path: %.63s; err: %u32", path, ret); }
 
     ret = ldg_str_rbrcpy(ctx->open_path, path, (uint64_t)sizeof(ctx->open_path));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
@@ -214,11 +248,7 @@ uint32_t crosstalk_eda_io_serial_attach(crosstalk_eda_io_serial_ctx_t *ctx, cons
     ctx->tx_total = 0;
     ctx->tx_dropped = 0;
 
-    if (ldg_io_serial_dtr_set(&ctx->link, LDG_TRUTH_TRUE) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial dtr assert failed"); }
-
-    if (ldg_io_serial_rts_set(&ctx->link, LDG_TRUTH_TRUE) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial rts assert failed"); }
-
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: attached; path: %.63s; id: %.191s; cts: %u32; dsr: %u32", ctx->open_path, ctx->open_id, ldg_io_serial_cts_is(&ctx->link), ldg_io_serial_dsr_is(&ctx->link));
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: attached; path: %.63s; id: %.191s; link: %u32", ctx->open_path, ctx->open_id, ctx->dev_link);
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: conf; baud: %u32; data: %u32; parity: %u32; stop: %u32; flow: %u32", (uint32_t)ctx->conf.baud, (uint32_t)ctx->conf.data, (uint32_t)ctx->conf.parity, (uint32_t)ctx->conf.stop, (uint32_t)ctx->conf.flow);
 
     return LDG_ERR_AOK;
@@ -232,13 +262,10 @@ uint32_t crosstalk_eda_io_serial_detach(crosstalk_eda_io_serial_ctx_t *ctx)
 
     if (ctx->attached != LDG_TRUTH_TRUE) { return CROSSTALK_EDA_IO_SERIAL_ERR_NOT_ATTACHED; }
 
-    if (ctx->remote != LDG_TRUTH_TRUE)
-    {
-        ret = ldg_io_serial_close(&ctx->link);
-        if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial close failed"); }
-    }
+    ret = crosstalk_net_devreg_close(ctx->devreg, ctx->dev_link);
+    if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial close failed; err: %u32", ret); }
 
-    ctx->link.handle = LDG_IO_SERIAL_HANDLE_NONE;
+    ctx->dev_link = (uint32_t)CROSSTALK_NET_DEVREG_LINK_NONE;
     ctx->attached = LDG_TRUTH_FALSE;
     ctx->busted = LDG_TRUTH_FALSE;
     ctx->remote = LDG_TRUTH_FALSE;
@@ -254,23 +281,32 @@ uint32_t crosstalk_eda_io_serial_detach(crosstalk_eda_io_serial_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_io_serial_remote_attach(crosstalk_eda_io_serial_ctx_t *ctx, const char *id)
+uint32_t crosstalk_eda_io_serial_remote_attach(crosstalk_eda_io_serial_ctx_t *ctx, uint64_t owner, uint32_t id, const char *label)
 {
     uint32_t ret = 0;
 
-    if (LDG_UNLIKELY(ctx == 0x0 || id == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    if (LDG_UNLIKELY(ctx == 0x0 || label == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     if (ctx->ok != LDG_TRUTH_TRUE) { return LDG_ERR_NOT_INIT; }
 
     if (ctx->attached == LDG_TRUTH_TRUE) { return CROSSTALK_EDA_IO_SERIAL_ERR_ATTACHED; }
 
-    ret = ldg_str_rbrcpy(ctx->open_path, CROSSTALK_EDA_IO_SERIAL_REMOTE_PATH, (uint64_t)sizeof(ctx->open_path));
+    ret = crosstalk_net_devreg_open(ctx->devreg, owner, id, &ctx->dev_link);
+    if (ret != LDG_ERR_AOK)
+    {
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: remote open failed; owner: %u64; id: %u32; err: %u32", owner, id, ret);
+        return ret;
+    }
+
+    ret = serial_conf_send(ctx);
+    if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: remote conf send failed; err: %u32", ret); }
+
+    ret = ldg_str_rbrcpy(ctx->open_path, label, (uint64_t)sizeof(ctx->open_path));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
 
-    ret = ldg_str_rbrcpy(ctx->open_id, id, (uint64_t)sizeof(ctx->open_id));
+    ret = ldg_str_rbrcpy(ctx->open_id, label, (uint64_t)sizeof(ctx->open_id));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
 
-    ctx->link.handle = LDG_IO_SERIAL_HANDLE_NONE;
     ctx->attached = LDG_TRUTH_TRUE;
     ctx->remote = LDG_TRUTH_TRUE;
     ctx->busted = LDG_TRUTH_FALSE;
@@ -281,48 +317,6 @@ uint32_t crosstalk_eda_io_serial_remote_attach(crosstalk_eda_io_serial_ctx_t *ct
     ctx->tx_dropped = 0;
 
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "serial: remote attached; id: %.191s", ctx->open_id);
-
-    return LDG_ERR_AOK;
-}
-
-uint32_t crosstalk_eda_io_serial_remote_rx_put(crosstalk_eda_io_serial_ctx_t *ctx, const uint8_t *bytes, uint32_t len)
-{
-    if (LDG_UNLIKELY(ctx == 0x0 || bytes == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    if (ctx->attached != LDG_TRUTH_TRUE || ctx->remote != LDG_TRUTH_TRUE) { return CROSSTALK_EDA_IO_SERIAL_ERR_NOT_ATTACHED; }
-
-    if (ctx->rx_len + len > (uint32_t)CROSSTALK_EDA_IO_SERIAL_RX_CAP)
-    {
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "serial: remote rx overflow; dropped: %u32", len);
-        return LDG_ERR_FULL;
-    }
-
-    memcpy(&ctx->rx[ctx->rx_len], bytes, (uint64_t)len);
-    ctx->rx_len = ctx->rx_len + len;
-
-    return LDG_ERR_AOK;
-}
-
-uint32_t crosstalk_eda_io_serial_remote_tx_take(crosstalk_eda_io_serial_ctx_t *ctx, uint8_t *out, uint32_t cap, uint32_t *out_len)
-{
-    uint32_t take = 0;
-
-    if (LDG_UNLIKELY(ctx == 0x0 || out == 0x0 || out_len == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    *out_len = 0;
-
-    if (ctx->attached != LDG_TRUTH_TRUE || ctx->remote != LDG_TRUTH_TRUE) { return CROSSTALK_EDA_IO_SERIAL_ERR_NOT_ATTACHED; }
-
-    if (ctx->tx_len == 0) { return LDG_ERR_AOK; }
-
-    take = ctx->tx_len < cap ? ctx->tx_len : cap;
-    memcpy(out, ctx->tx, (uint64_t)take);
-
-    if (take < ctx->tx_len) { memmove(ctx->tx, &ctx->tx[take], (uint64_t)ctx->tx_len - (uint64_t)take); }
-
-    ctx->tx_len = ctx->tx_len - take;
-    ctx->tx_total = ctx->tx_total + (uint64_t)take;
-    *out_len = take;
 
     return LDG_ERR_AOK;
 }
@@ -339,28 +333,8 @@ uint32_t crosstalk_eda_io_serial_pump(crosstalk_eda_io_serial_ctx_t *ctx, crosst
 
     if (ctx->busted == LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
 
-    if (ctx->remote == LDG_TRUTH_TRUE)
-    {
-        got = (uint64_t)ctx->rx_len;
-        ctx->rx_len = 0;
-
-        if (got != 0)
-        {
-            ctx->rx_total = ctx->rx_total + got;
-
-            if (cb != 0x0)
-            {
-                ret = cb(user, ctx->rx, (uint32_t)got);
-                if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
-            }
-        }
-
-        return LDG_ERR_AOK;
-    }
-
-    ret = ldg_io_serial_rd(&ctx->link, ctx->rx, (uint64_t)CROSSTALK_EDA_IO_SERIAL_RX_CAP, &got);
-    if (ret == LDG_ERR_WOULD_BLOCK || ret == LDG_ERR_AGAIN) { got = 0; }
-    else if (ret != LDG_ERR_AOK)
+    ret = crosstalk_net_devreg_rd(ctx->devreg, ctx->dev_link, ctx->rx, (uint64_t)CROSSTALK_EDA_IO_SERIAL_RX_CAP, &got);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
         ctx->busted = LDG_TRUTH_TRUE;
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: read failed; path: %.63s; err: %u32", ctx->open_path, ret);
@@ -380,10 +354,8 @@ uint32_t crosstalk_eda_io_serial_pump(crosstalk_eda_io_serial_ctx_t *ctx, crosst
 
     if (ctx->tx_len == 0) { return LDG_ERR_AOK; }
 
-    ret = ldg_io_serial_wr(&ctx->link, ctx->tx, (uint64_t)ctx->tx_len, &sent);
-    if (ret == LDG_ERR_WOULD_BLOCK || ret == LDG_ERR_AGAIN) { return LDG_ERR_AOK; }
-
-    if (ret != LDG_ERR_AOK)
+    ret = crosstalk_net_devreg_wr(ctx->devreg, ctx->dev_link, ctx->tx, (uint64_t)ctx->tx_len, &sent);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
         ctx->busted = LDG_TRUTH_TRUE;
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "serial: write failed; path: %.63s; err: %u32", ctx->open_path, ret);
@@ -443,7 +415,7 @@ uint32_t crosstalk_eda_io_serial_conf_apply(crosstalk_eda_io_serial_ctx_t *ctx, 
 
     if (ctx->attached != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
 
-    return ldg_io_serial_conf_set(&ctx->link, &ctx->conf);
+    return serial_conf_send(ctx);
 }
 
 uint32_t crosstalk_eda_io_serial_id_tail_get(const char *id, const char **out)

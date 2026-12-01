@@ -301,7 +301,7 @@ static uint32_t crosstalk_game_fx_sfx_chirp_ld(crosstalk_game_fx_sfx_ctx_t *ctx)
     return ret;
 }
 
-uint32_t crosstalk_game_fx_sfx_init(crosstalk_game_fx_sfx_ctx_t *ctx)
+uint32_t crosstalk_game_fx_sfx_init(crosstalk_game_fx_sfx_ctx_t *ctx, ldg_audio_play_t *player)
 {
     ldg_audio_mix_conf_t conf = LDG_STRUCT_ZERO_INIT;
     uint32_t ret = 0;
@@ -336,12 +336,18 @@ uint32_t crosstalk_game_fx_sfx_init(crosstalk_game_fx_sfx_ctx_t *ctx)
 
     conf.rate = (uint32_t)CROSSTALK_GAME_FX_SFX_MIX_RATE;
     conf.channel_cunt = (uint16_t)CROSSTALK_GAME_FX_SFX_MIX_CHANNELS;
-    conf.player_en = LDG_TRUTH_TRUE;
+    conf.player = player;
 
     ret = ldg_audio_mix_create(&conf, &ctx->mix);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    ret = ldg_audio_mix_attach(ctx->mix);
+    ret = ldg_audio_dev_open((uint32_t)LDG_AUDIO_DEV_ID_DEFAULT, &ctx->dev);
+    if (LDG_LIKELY(ret == LDG_ERR_AOK))
+    {
+        ret = ldg_audio_mix_attach(ctx->mix, &ctx->dev);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK) && ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx dev close failed"); }
+    }
+
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
         if (ldg_audio_mix_destroy(ctx->mix) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx mix destroy failed"); }
@@ -379,7 +385,9 @@ uint32_t crosstalk_game_fx_sfx_shutdown(crosstalk_game_fx_sfx_ctx_t *ctx)
 
     if (ctx->tone_on == LDG_TRUTH_TRUE && ldg_audio_mix_stream_clear(ctx->mix) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx stream clear failed"); }
 
-    if (ldg_audio_mix_detach(ctx->mix) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx mix detach failed"); }
+    if (ldg_audio_mix_detach(ctx->mix, &ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx mix detach failed"); }
+
+    if (ldg_audio_dev_close(&ctx->dev) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sfx dev close failed"); }
 
     ret = ldg_audio_mix_destroy(ctx->mix);
     ctx->mix = 0x0;
