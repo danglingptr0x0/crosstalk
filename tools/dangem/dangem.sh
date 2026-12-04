@@ -33,7 +33,6 @@ CFLAGS_RSP="$BUILD_DIR/cflags.rsp"
 LINK_RSP="$BUILD_DIR/link.rsp"
 LOG_PATH="$ROOT/dangem.log"
 DL_DIR="$ROOT/.dl"
-TREE_DIR="$ROOT"
 SRC_DIR="$ROOT/src"
 CC_DIR="$ROOT/res/utils/cc"
 
@@ -89,7 +88,8 @@ CC_OK=0
 CC=""
 RELEASE=""
 OUT_PATH=""
-SRC_NEWER=0
+BUILT=0
+STALE=1
 SRC_TOTAL=0
 SRC_DONE=0
 JOB_CUNT=1
@@ -126,7 +126,6 @@ JOB_ITEM=()
 SCREEN=menu
 QUIT=0
 LAUNCH=0
-LAUNCH_AFTER=0
 LAUNCH_CONFIRM=0
 LAUNCH_CONFIRM_TIME=0
 DEPS_CONFIRM=0
@@ -143,6 +142,7 @@ VIEW_DEPS=""
 BUILD_ALERT=0
 COL_CUNT=0
 ROW_CUNT=0
+SIZE_DIRTY=1
 FRAME_BUFF=""
 TTY_SAVED=""
 
@@ -278,7 +278,7 @@ compile_list_map()
 {
     MAPPED="$1"
 
-    if [[ "$1" == src/* ]]; then MAPPED="$TREE_DIR/$1"; fi
+    if [[ "$1" == src/* ]]; then MAPPED="$ROOT/$1"; fi
 }
 
 path_leaf_get()
@@ -318,16 +318,11 @@ build_obj_path_get()
 {
     local src="$1"
 
-    if [[ "$src" == "$SRC_DIR"* ]]; then src="src${src/"$SRC_DIR"/}"; fi
-
     if [[ "$src" == "$ROOT"* ]]; then src="${src/"$ROOT"/}"; fi
 
-    while [[ "$src" == /* || "$src" == \\* ]]; do src="${src:1}"; done
+    while [[ "$src" == /* ]]; do src="${src:1}"; done
 
-    src="${src//\//_}"
-    src="${src//\\/_}"
-    src="${src//:/_}"
-    OBJ="$OBJ_DIR/$src.o"
+    OBJ="$OBJ_DIR/${src//\//_}.o"
 }
 
 build_cflags_wr()
@@ -440,24 +435,28 @@ build_cc_find()
     [[ -x "$CC" ]]
 }
 
-build_src_newer_ck()
+compile_state_ck()
 {
-    local dir hit
+    local dir line
 
-    SRC_NEWER=0
+    BUILT=0
+    STALE=1
 
     if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then return 0; fi
 
+    BUILT=1
+
+    if [[ ! -f "$STAMP_PATH" ]]; then return 0; fi
+
+    IFS= read -r line <"$STAMP_PATH"
+
+    if [[ "$line" != "$RELEASE" ]]; then return 0; fi
+
     for dir in "$SRC_DIR" "$BUILD_DIR/dangem" "$BUILD_DIR/gen"; do
-        if [[ ! -d "$dir" ]]; then continue; fi
-
-        hit="$(find "$dir" -maxdepth 16 -name '.*' -prune -o -type f -newer "$OUT_PATH" -print -quit)"
-
-        if [[ -n "$hit" ]]; then
-            SRC_NEWER=1
-            return 0
-        fi
+        if [[ -d "$dir" && -n "$(find "$dir" -maxdepth 16 -name '.*' -prune -o -type f -newer "$OUT_PATH" -print -quit)" ]]; then return 0; fi
     done
+
+    STALE=0
 }
 
 compile_init()
@@ -500,22 +499,7 @@ compile_init()
         if [[ "$line" =~ ^[0-9]+$ ]]; then PREV_DURATION="$line"; fi
     fi
 
-    build_src_newer_ck
-}
-
-compile_stale_is()
-{
-    local line
-
-    if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then return 0; fi
-
-    if [[ "$SRC_NEWER" == 1 ]]; then return 0; fi
-
-    if [[ ! -f "$STAMP_PATH" ]]; then return 0; fi
-
-    IFS= read -r line <"$STAMP_PATH"
-
-    [[ "$line" != "$RELEASE" ]]
+    compile_state_ck
 }
 
 compile_busy_is()
@@ -681,8 +665,8 @@ compile_pump()
     fi
 
     PHASE=done
-    SRC_NEWER=0
     printf '%s\n%s\n' "$RELEASE" "$((BUILD_END - BUILD_START))" >"$STAMP_PATH"
+    compile_state_ck
 }
 
 dep_pc_var_get()
@@ -785,26 +769,22 @@ core_deps_ck()
 
 core_view_fill()
 {
-    local stale=0
-
-    if compile_stale_is; then stale=1; fi
-
     if [[ "$LIST_OK" != 1 ]]; then
         VIEW_LAUNCH="no build list in this install"
-    elif [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then
+    elif [[ "$BUILT" != 1 ]]; then
         VIEW_LAUNCH="$RELEASE; not compiled; see dev opts"
-    elif [[ "$stale" == 1 ]]; then
+    elif [[ "$STALE" == 1 ]]; then
         VIEW_LAUNCH="$RELEASE; source newer than binaries"
     else
         VIEW_LAUNCH="$RELEASE; built"
     fi
 
     BUILD_ALERT=0
-    if [[ "$CC_OK" == 1 && "$stale" == 1 ]]; then BUILD_ALERT=1; fi
+    if [[ "$CC_OK" == 1 && "$STALE" == 1 ]]; then BUILD_ALERT=1; fi
 
     if [[ "$CC_OK" != 1 ]]; then
         VIEW_BUILD="compiler not found"
-    elif [[ "$stale" == 1 ]]; then
+    elif [[ "$STALE" == 1 ]]; then
         VIEW_BUILD="The available source is newer than your latest compiled binary"
     else
         VIEW_BUILD="up to date"
@@ -1057,14 +1037,16 @@ ui_summary_draw()
 
 core_frame_draw()
 {
-    local size row_cunt col_cunt
+    local row_cunt col_cunt
 
-    size="$(stty size <"$TTY_PATH")"
-    read -r row_cunt col_cunt <<<"$size"
+    if [[ "$SIZE_DIRTY" == 1 ]]; then
+        SIZE_DIRTY=0
+        read -r row_cunt col_cunt <<<"$(stty size <"$TTY_PATH")"
 
-    if [[ "$row_cunt" =~ ^[0-9]+$ && "$col_cunt" =~ ^[0-9]+$ && "$row_cunt" != 0 && "$col_cunt" != 0 ]]; then
-        ROW_CUNT=$((row_cunt > ROW_MAX ? ROW_MAX : row_cunt))
-        COL_CUNT=$((col_cunt > COL_MAX ? COL_MAX : col_cunt))
+        if [[ "$row_cunt" =~ ^[0-9]+$ && "$col_cunt" =~ ^[0-9]+$ && "$row_cunt" != 0 && "$col_cunt" != 0 ]]; then
+            ROW_CUNT=$((row_cunt > ROW_MAX ? ROW_MAX : row_cunt))
+            COL_CUNT=$((col_cunt > COL_MAX ? COL_MAX : col_cunt))
+        fi
     fi
 
     core_view_fill
@@ -1099,33 +1081,26 @@ core_build_kick()
         return 0
     fi
 
-    LAUNCH_AFTER="$1"
     SCREEN=summary
 }
 
 core_launch_req()
 {
-    if [[ "$LIST_OK" != 1 ]]; then return 0; fi
-
-    if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then return 0; fi
-
-    LAUNCH=1
+    if [[ "$BUILT" == 1 ]]; then LAUNCH=1; fi
 }
 
 core_launch_menu_req()
 {
     local now
 
-    if [[ "$LIST_OK" != 1 ]]; then return 0; fi
-
-    if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then
+    if [[ "$BUILT" != 1 ]]; then
         NOTICE="$NOT_BUILT_TEXT"
         return 0
     fi
 
     now="$(time_epoch_get)"
 
-    if compile_stale_is && [[ "$LAUNCH_CONFIRM" != 1 || $((now - LAUNCH_CONFIRM_TIME)) -gt "$LAUNCH_ARM_SPAN" ]]; then
+    if [[ "$STALE" == 1 ]] && [[ "$LAUNCH_CONFIRM" != 1 || $((now - LAUNCH_CONFIRM_TIME)) -gt "$LAUNCH_ARM_SPAN" ]]; then
         LAUNCH_CONFIRM=1
         LAUNCH_CONFIRM_TIME="$now"
         NOTICE="$LAUNCH_CONFIRM_TEXT"
@@ -1189,7 +1164,7 @@ core_deps_build()
     sys_elevate_get || return 1
 
     run_term_leave
-    core_dep_build ldg "$ELEVATE" -DLDG_WITH_GPU=OFF && core_dep_build libresteam "$ELEVATE" && sys_cmd_run cmake -S "$TREE_DIR" -B "$BUILD_DIR" -DCMAKE_C_COMPILER="$CC" -DCROSSTALK_LIBRESTEAM_PREFIX="$SYS_PREFIX" -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED"
+    core_dep_build ldg "$ELEVATE" -DLDG_WITH_GPU=OFF && core_dep_build libresteam "$ELEVATE" && sys_cmd_run cmake -S "$ROOT" -B "$BUILD_DIR" -DCMAKE_C_COMPILER="$CC" -DCROSSTALK_LIBRESTEAM_PREFIX="$SYS_PREFIX" -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED"
     ret=$?
     run_term_enter
 
@@ -1379,17 +1354,17 @@ core_deps_obtain()
     NOTICE="unpacking"
     core_frame_draw
 
-    rm -rf "$CC_DIR/linux" "$BUILD_DIR" "$TREE_DIR/$DISCORD_DIR"
+    rm -rf "$CC_DIR/linux" "$BUILD_DIR" "$ROOT/$DISCORD_DIR"
 
-    if ! sys_cmd_run unzip -q "$DL_DIR/$DISCORD_ZIP" -d "$TREE_DIR/$DISCORD_DIR" || ! sys_cmd_run tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
+    if ! sys_cmd_run unzip -q "$DL_DIR/$DISCORD_ZIP" -d "$ROOT/$DISCORD_DIR" || ! sys_cmd_run tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
         NOTICE="unpacking failed"
         logging_line_wr ERR "dangem: $NOTICE"
         return 0
     fi
 
-    if [[ ! -d "$TREE_DIR/$DISCORD_DIR/discord_social_sdk" ]]; then sys_cmd_run mv "$TREE_DIR/$DISCORD_DIR"/*/discord_social_sdk "$TREE_DIR/$DISCORD_DIR/"; fi
+    if [[ ! -d "$ROOT/$DISCORD_DIR/discord_social_sdk" ]]; then sys_cmd_run mv "$ROOT/$DISCORD_DIR"/*/discord_social_sdk "$ROOT/$DISCORD_DIR/"; fi
 
-    sys_cmd_run cp "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/libdiscord_partner_sdk.so" "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/"*.kef "$ROOT/"
+    sys_cmd_run cp "$ROOT/$DISCORD_DIR/discord_social_sdk/lib/release/libdiscord_partner_sdk.so" "$ROOT/$DISCORD_DIR/discord_social_sdk/lib/release/"*.kef "$ROOT/"
 
     if ! build_cc_find; then
         NOTICE="compiler not found after unpacking; path: $CC"
@@ -1446,7 +1421,7 @@ core_key_route()
         case "$key" in
             ESC) SCREEN=menu ;;
             F2) core_launch_req ;;
-            F5) core_build_kick 0 ;;
+            F5) core_build_kick ;;
         esac
 
         return 0
@@ -1454,7 +1429,7 @@ core_key_route()
 
     case "$key" in
         l) core_launch_menu_req ;;
-        b) core_build_kick 0 ;;
+        b) core_build_kick ;;
         o) core_deps_menu_req ;;
     esac
 }
@@ -1496,6 +1471,7 @@ core_key_rd()
 run_term_enter()
 {
     exec 3<"$TTY_PATH"
+    SIZE_DIRTY=1
     TTY_SAVED="$(stty -g <"$TTY_PATH")"
     stty -echo -icanon min 0 time 0 <"$TTY_PATH"
     printf '%s' "$ESC]0;dangem$ESC\\$ESC[?1049h$ESC[?25l"
@@ -1530,12 +1506,13 @@ main()
     core_deps_ck
 
     if [[ "$now" == 1 ]]; then
-        if [[ -n "$OUT_PATH" && -e "$OUT_PATH" ]]; then LAUNCH=1; else NOTICE="$NOT_BUILT_TEXT"; fi
+        if [[ "$BUILT" == 1 ]]; then LAUNCH=1; else NOTICE="$NOT_BUILT_TEXT"; fi
     fi
 
     if [[ "$LAUNCH" != 1 ]]; then
         run_term_enter
         trap run_term_leave EXIT
+        trap 'SIZE_DIRTY=1' WINCH
 
         while [[ "$QUIT" != 1 && "$LAUNCH" != 1 ]]; do
             core_frame_draw
@@ -1544,11 +1521,6 @@ main()
             if [[ -n "$KEY" ]]; then core_key_route "$KEY"; fi
 
             compile_pump
-
-            if [[ "$LAUNCH_AFTER" == 1 && "$PHASE" == "done" ]]; then
-                LAUNCH_AFTER=0
-                LAUNCH=1
-            fi
         done
 
         if [[ "$LAUNCH" != 1 ]]; then exit 0; fi
