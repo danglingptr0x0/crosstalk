@@ -18,7 +18,11 @@ DISCORD_DIR="DiscordSocialSdk-1.10.18247"
 DISCORD_ZIP="$DISCORD_DIR.zip"
 ROOT="$HOME/.local/share/crosstalk"
 SELF="${BASH_SOURCE[0]:-}"
-if [[ -f "$SELF" && -d "$(dirname -- "$SELF")/../../src" ]]; then ROOT="$(realpath -- "$(dirname -- "$SELF")/../..")"; fi
+if [[ -f "$SELF" && -d "$(dirname -- "$SELF")/src" ]]; then
+    ROOT="$(realpath -- "$(dirname -- "$SELF")")"
+elif [[ -f "$SELF" && -d "$(dirname -- "$SELF")/../../src" ]]; then
+    ROOT="$(realpath -- "$(dirname -- "$SELF")/../..")"
+fi
 BUILD_DIR="$ROOT/build"
 OBJ_DIR="$BUILD_DIR/obj"
 JOB_DIR="$BUILD_DIR/obj/.jobs"
@@ -43,6 +47,9 @@ SMALL_TEXT="terminal too small"
 LAUNCH_CONFIRM_TEXT="The latest source is newer than the compiled binaries. Launch anyway (press again)?"
 DEPS_CONFIRM_TEXT="The dependencies are already in place. Obtain them again (press again)?"
 DEPS_MISSING_TEXT="LDG or LibreSteam is missing; press O to obtain them first"
+NOT_BUILT_TEXT="Crosstalk is not compiled yet; build it under dev opts"
+TOOL_LIST=(curl tar xz gzip unzip cmake make nasm pkg-config)
+MOD_LIST=(libcurl libpipewire-0.3 alsa libpulse x11)
 LAUNCH_ARM_SPAN=3000
 FRAME_WAIT=0.016
 ESC_WAIT=0.01
@@ -124,6 +131,11 @@ LAUNCH_CONFIRM=0
 LAUNCH_CONFIRM_TIME=0
 DEPS_CONFIRM=0
 DEPS_CONFIRM_TIME=0
+TOOLS_CONFIRM=0
+TOOLS_CONFIRM_TIME=0
+TOOLS_MISSING=()
+PKG_MNGR=""
+ELEVATE=""
 NOTICE=""
 VIEW_LAUNCH=""
 VIEW_BUILD=""
@@ -156,6 +168,42 @@ logging_line_wr()
 sys_tool_has()
 {
     [[ -n "$(type -P "$1")" ]]
+}
+
+sys_cmd_run()
+{
+    local err="$ROOT/dangem.stderr"
+    local code text=""
+
+    rm -f "$err"
+    "$@" 2>"$err"
+    code=$?
+
+    if [[ -f "$err" ]]; then
+        IFS= read -r -d '' -n "$ERR_CAP" text <"$err"
+        rm -f "$err"
+    fi
+
+    if ((code == 0)); then return 0; fi
+
+    text="${text%$'\n'}"
+    logging_line_wr ERR "dangem: cmd failed; cmd: $*; exit: $code; stderr: ${text//$'\n'/ ; }"
+    return "$code"
+}
+
+sys_elevate_get()
+{
+    ELEVATE=""
+
+    if [[ "$EUID" == 0 ]]; then return 0; fi
+
+    if sys_tool_has doas; then
+        ELEVATE=doas
+    elif sys_tool_has sudo; then
+        ELEVATE=sudo
+    else
+        return 1
+    fi
 }
 
 run_tty_ensure()
@@ -543,6 +591,7 @@ build_job_reap()
             src="$MAPPED"
         fi
 
+        logging_line_wr ERR "dangem: cmd failed; cmd: $CC $src; exit: $code; stderr: ${text//$'\n'/ ; }"
         build_fail_set "$src" "$text"
         return 0
     fi
@@ -743,7 +792,7 @@ core_view_fill()
     if [[ "$LIST_OK" != 1 ]]; then
         VIEW_LAUNCH="no build list in this install"
     elif [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then
-        VIEW_LAUNCH="$RELEASE; will compile first"
+        VIEW_LAUNCH="$RELEASE; not compiled; see dev opts"
     elif [[ "$stale" == 1 ]]; then
         VIEW_LAUNCH="$RELEASE; source newer than binaries"
     else
@@ -892,9 +941,11 @@ ui_menu_draw()
     build_tone="$TONE_DIM"
     if [[ "$BUILD_ALERT" == 1 ]]; then build_tone="$TONE_ALERT"; fi
 
-    menu_item_draw $((inner_col + 3)) 4 "L" "- Launch Crosstalk" "$VIEW_LAUNCH" "$TONE_DIM"
-    menu_item_draw $((inner_col + 3)) 7 "B" "- Build Crosstalk" "$VIEW_BUILD" "$build_tone"
-    menu_item_draw $((mid + 3)) 4 "O" "- Obtain dependencies" "$VIEW_DEPS" "$TONE_DIM"
+    ui_text_put $((inner_col + 3)) 3 "run" "$TONE_BRIGHT"
+    ui_text_put $((mid + 3)) 3 "dev opts" "$TONE_BRIGHT"
+    menu_item_draw $((inner_col + 3)) 5 "L" "- Launch Crosstalk" "$VIEW_LAUNCH" "$TONE_DIM"
+    menu_item_draw $((mid + 3)) 5 "B" "- Build Crosstalk" "$VIEW_BUILD" "$build_tone"
+    menu_item_draw $((mid + 3)) 8 "O" "- Obtain dependencies" "$VIEW_DEPS" "$TONE_DIM"
 
     ui_text_put "$inner_col" $((base + 1)) "$NOTICE" "$TONE_NORMAL"
     ui_text_put $((1 + frame_col_cunt - MENU_EXIT_W)) $((base + 1)) "$MENU_EXIT" "$TONE_NORMAL"
@@ -1056,10 +1107,7 @@ core_launch_req()
 {
     if [[ "$LIST_OK" != 1 ]]; then return 0; fi
 
-    if compile_stale_is; then
-        core_build_kick 1
-        return 0
-    fi
+    if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then return 0; fi
 
     LAUNCH=1
 }
@@ -1071,7 +1119,7 @@ core_launch_menu_req()
     if [[ "$LIST_OK" != 1 ]]; then return 0; fi
 
     if [[ -z "$OUT_PATH" || ! -e "$OUT_PATH" ]]; then
-        core_build_kick 1
+        NOTICE="$NOT_BUILT_TEXT"
         return 0
     fi
 
@@ -1095,7 +1143,7 @@ gh_release_ld()
     ASSET_TAG=""
     ASSET_URL=""
 
-    json="$(curl -fsL --retry 3 "$GH_API/$repo/releases/latest")" || return 1
+    json="$(sys_cmd_run curl -fsL --retry 3 "$GH_API/$repo/releases/latest")" || return 1
 
     if [[ ! "$json" =~ \"tag_name\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]; then return 1; fi
 
@@ -1113,7 +1161,7 @@ core_asset_fetch()
     FETCH_NAME="$1"
     NOTICE="obtaining $1"
     core_frame_draw
-    curl -fsL --retry 3 -o "$DL_DIR/$1" "$2"
+    sys_cmd_run curl -fsL --retry 3 -o "$DL_DIR/$1" "$2"
 }
 
 core_dep_build()
@@ -1124,55 +1172,165 @@ core_dep_build()
     local bld="$DL_DIR/$name-build"
 
     mkdir -p "$src" || return 1
-    tar -xzf "$DL_DIR/$name.tar.gz" -C "$src" --strip-components=1 || return 1
+    sys_cmd_run tar -xzf "$DL_DIR/$name.tar.gz" -C "$src" --strip-components=1 || return 1
 
     printf 'dangem: compiling %s\n' "$name"
-    cmake -S "$src" -B "$bld" -DCMAKE_C_COMPILER="$CC" -DCMAKE_INSTALL_PREFIX="$SYS_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_SHARED_LINKER_FLAGS="$LD_AS_NEEDED" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED" "$@" || return 1
-    cmake --build "$bld" -j "$JOB_CUNT" || return 1
+    sys_cmd_run cmake -S "$src" -B "$bld" -DCMAKE_C_COMPILER="$CC" -DCMAKE_INSTALL_PREFIX="$SYS_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_SHARED_LINKER_FLAGS="$LD_AS_NEEDED" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED" "$@" || return 1
+    sys_cmd_run cmake --build "$bld" -j "$JOB_CUNT" || return 1
 
     printf 'dangem: installing %s into %s\n' "$name" "$SYS_PREFIX"
-    $elevate sh -c 'cmake --install "$1" && ldconfig' dangem "$bld"
+    sys_cmd_run $elevate sh -c 'cmake --install "$1" && ldconfig' dangem "$bld"
 }
 
 core_deps_build()
 {
-    local elevate="" ret
+    local ret
 
-    if [[ "$EUID" != 0 ]]; then
-        if sys_tool_has doas; then
-            elevate=doas
-        elif sys_tool_has sudo; then
-            elevate=sudo
-        else
-            return 1
-        fi
-    fi
+    sys_elevate_get || return 1
 
     run_term_leave
-    core_dep_build ldg "$elevate" -DLDG_WITH_GPU=OFF && core_dep_build libresteam "$elevate" && cmake -S "$TREE_DIR" -B "$BUILD_DIR" -DCMAKE_C_COMPILER="$CC" -DCROSSTALK_LIBRESTEAM_PREFIX="$SYS_PREFIX" -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED"
+    core_dep_build ldg "$ELEVATE" -DLDG_WITH_GPU=OFF && core_dep_build libresteam "$ELEVATE" && sys_cmd_run cmake -S "$TREE_DIR" -B "$BUILD_DIR" -DCMAKE_C_COMPILER="$CC" -DCROSSTALK_LIBRESTEAM_PREFIX="$SYS_PREFIX" -DCMAKE_PREFIX_PATH="$SYS_PREFIX" -DCMAKE_EXE_LINKER_FLAGS="$LD_AS_NEEDED"
     ret=$?
     run_term_enter
 
     return "$ret"
 }
 
+core_tools_missing_get()
+{
+    local tool mod
+
+    TOOLS_MISSING=()
+
+    for tool in "${TOOL_LIST[@]}"; do
+        if ! sys_tool_has "$tool"; then TOOLS_MISSING+=("$tool"); fi
+    done
+
+    for mod in "${MOD_LIST[@]}"; do
+        if ! sys_tool_has pkg-config || ! pkg-config --exists "$mod"; then TOOLS_MISSING+=("$mod"); fi
+    done
+}
+
+core_pkg_mngr_get()
+{
+    local name
+
+    PKG_MNGR=""
+
+    for name in apt-get dnf pacman zypper; do
+        if sys_tool_has "$name"; then
+            PKG_MNGR="$name"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+core_tools_install()
+{
+    local name pkg ret
+    local pkgs=()
+
+    for name in "${TOOLS_MISSING[@]}"; do
+        pkg="$name"
+
+        case "$PKG_MNGR:$name" in
+            apt-get:xz) pkg=xz-utils ;;
+            apt-get:libcurl) pkg=libcurl4-openssl-dev ;;
+            apt-get:libpipewire-0.3) pkg=libpipewire-0.3-dev ;;
+            apt-get:alsa) pkg=libasound2-dev ;;
+            apt-get:libpulse) pkg=libpulse-dev ;;
+            apt-get:x11) pkg=libx11-dev ;;
+            dnf:pkg-config) pkg=pkgconf-pkg-config ;;
+            dnf:libcurl | zypper:libcurl) pkg=libcurl-devel ;;
+            dnf:libpipewire-0.3 | zypper:libpipewire-0.3) pkg=pipewire-devel ;;
+            dnf:alsa) pkg=alsa-lib-devel ;;
+            dnf:libpulse) pkg=pulseaudio-libs-devel ;;
+            dnf:x11 | zypper:x11) pkg=libX11-devel ;;
+            pacman:pkg-config) pkg=pkgconf ;;
+            pacman:libcurl) pkg=curl ;;
+            pacman:libpipewire-0.3) pkg=pipewire ;;
+            pacman:alsa) pkg=alsa-lib ;;
+            pacman:x11) pkg=libx11 ;;
+            zypper:alsa) pkg=alsa-devel ;;
+            zypper:libpulse) pkg=libpulse-devel ;;
+        esac
+
+        pkgs+=("$pkg")
+    done
+
+    run_term_leave
+    printf 'dangem: installing %s\n' "${pkgs[*]}"
+
+    case "$PKG_MNGR" in
+        apt-get) $ELEVATE apt-get install "${pkgs[@]}" ;;
+        dnf) $ELEVATE dnf install "${pkgs[@]}" ;;
+        pacman) $ELEVATE pacman -S --needed "${pkgs[@]}" ;;
+        zypper) $ELEVATE zypper install "${pkgs[@]}" ;;
+    esac
+
+    ret=$?
+    if ((ret != 0)); then logging_line_wr ERR "dangem: cmd failed; cmd: $PKG_MNGR install ${pkgs[*]}; exit: $ret"; fi
+    hash -r
+    printf 'dangem: press any key to return\n'
+    IFS= read -rsn1 _ <"$TTY_PATH"
+    run_term_enter
+
+    return "$ret"
+}
+
+core_tools_menu_req()
+{
+    local now
+
+    core_tools_missing_get
+
+    if [[ -z "${TOOLS_MISSING[*]}" ]]; then return 0; fi
+
+    if ! core_pkg_mngr_get; then
+        NOTICE="build tools are missing and no known package manager was found; missing: ${TOOLS_MISSING[*]}"
+        return 1
+    fi
+
+    if ! sys_elevate_get; then
+        NOTICE="build tools are missing and neither sudo nor doas was found; missing: ${TOOLS_MISSING[*]}"
+        return 1
+    fi
+
+    now="$(time_epoch_get)"
+
+    if [[ "$TOOLS_CONFIRM" != 1 || $((now - TOOLS_CONFIRM_TIME)) -gt "$LAUNCH_ARM_SPAN" ]]; then
+        TOOLS_CONFIRM=1
+        TOOLS_CONFIRM_TIME="$now"
+        NOTICE="build tools are missing: ${TOOLS_MISSING[*]}; press O again to install them with $PKG_MNGR"
+        return 1
+    fi
+
+    TOOLS_CONFIRM=0
+
+    if ! core_tools_install; then logging_line_wr ERR "dangem: build tool install failed; missing: ${TOOLS_MISSING[*]}"; fi
+
+    core_tools_missing_get
+
+    if [[ -n "${TOOLS_MISSING[*]}" ]]; then
+        NOTICE="build tools are still missing: ${TOOLS_MISSING[*]}; start dangem again"
+        return 1
+    fi
+
+    return 0
+}
+
 core_deps_obtain()
 {
-    local tool mod cc_url ldg_tag lrs_tag
+    local cc_url ldg_tag lrs_tag
 
-    for tool in curl tar xz gzip unzip cmake make nasm pkg-config; do
-        if ! sys_tool_has "$tool"; then
-            NOTICE="$tool is missing from this system"
-            return 0
-        fi
-    done
+    core_tools_missing_get
 
-    for mod in libcurl libpipewire-0.3 alsa libpulse x11; do
-        if ! pkg-config --exists "$mod"; then
-            NOTICE="$mod development files are missing from this system"
-            return 0
-        fi
-    done
+    if [[ -n "${TOOLS_MISSING[*]}" ]]; then
+        NOTICE="build tools are missing: ${TOOLS_MISSING[*]}"
+        return 0
+    fi
 
     rm -rf "$DL_DIR"
     mkdir -p "$DL_DIR" "$CC_DIR" || return 0
@@ -1181,7 +1339,7 @@ core_deps_obtain()
     core_frame_draw
 
     if [[ ! -d "$SRC_DIR" ]]; then
-        if ! gh_release_ld "$GH_REPO" "" || ! core_asset_fetch crosstalk.tar.gz "$GH_DL/$GH_REPO/archive/refs/tags/$ASSET_TAG.tar.gz" || ! tar -xzf "$DL_DIR/crosstalk.tar.gz" -C "$ROOT" --strip-components=1; then
+        if ! gh_release_ld "$GH_REPO" "" || ! core_asset_fetch crosstalk.tar.gz "$GH_DL/$GH_REPO/archive/refs/tags/$ASSET_TAG.tar.gz" || ! sys_cmd_run tar -xzf "$DL_DIR/crosstalk.tar.gz" -C "$ROOT" --strip-components=1; then
             NOTICE="Crosstalk source download failed"
             logging_line_wr ERR "dangem: $NOTICE"
             return 0
@@ -1223,15 +1381,15 @@ core_deps_obtain()
 
     rm -rf "$CC_DIR/linux" "$BUILD_DIR" "$TREE_DIR/$DISCORD_DIR"
 
-    if ! unzip -q "$DL_DIR/$DISCORD_ZIP" -d "$TREE_DIR/$DISCORD_DIR" || ! tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
+    if ! sys_cmd_run unzip -q "$DL_DIR/$DISCORD_ZIP" -d "$TREE_DIR/$DISCORD_DIR" || ! sys_cmd_run tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
         NOTICE="unpacking failed"
         logging_line_wr ERR "dangem: $NOTICE"
         return 0
     fi
 
-    if [[ ! -d "$TREE_DIR/$DISCORD_DIR/discord_social_sdk" ]]; then mv "$TREE_DIR/$DISCORD_DIR"/*/discord_social_sdk "$TREE_DIR/$DISCORD_DIR/"; fi
+    if [[ ! -d "$TREE_DIR/$DISCORD_DIR/discord_social_sdk" ]]; then sys_cmd_run mv "$TREE_DIR/$DISCORD_DIR"/*/discord_social_sdk "$TREE_DIR/$DISCORD_DIR/"; fi
 
-    cp "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/libdiscord_partner_sdk.so" "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/"*.kef "$ROOT/"
+    sys_cmd_run cp "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/libdiscord_partner_sdk.so" "$TREE_DIR/$DISCORD_DIR/discord_social_sdk/lib/release/"*.kef "$ROOT/"
 
     if ! build_cc_find; then
         NOTICE="compiler not found after unpacking; path: $CC"
@@ -1256,6 +1414,8 @@ core_deps_obtain()
 core_deps_menu_req()
 {
     local now
+
+    core_tools_menu_req || return 0
 
     core_deps_ck
     now="$(time_epoch_get)"
@@ -1352,9 +1512,13 @@ run_term_leave()
 
 main()
 {
+    local now=0
+
     TTY_PATH=/dev/tty
 
-    if [[ -n "${1:-}" ]]; then
+    if [[ "${1:-}" == "--launch-now" && -z "${2:-}" ]]; then
+        now=1
+    elif [[ -n "${1:-}" ]]; then
         printf 'dangem: unknown argument; arg: %s\n' "$1"
         exit 1
     fi
@@ -1365,27 +1529,33 @@ main()
     compile_init
     core_deps_ck
 
-    run_term_enter
-    trap run_term_leave EXIT
+    if [[ "$now" == 1 ]]; then
+        if [[ -n "$OUT_PATH" && -e "$OUT_PATH" ]]; then LAUNCH=1; else NOTICE="$NOT_BUILT_TEXT"; fi
+    fi
 
-    while [[ "$QUIT" != 1 && "$LAUNCH" != 1 ]]; do
-        core_frame_draw
-        core_key_rd
+    if [[ "$LAUNCH" != 1 ]]; then
+        run_term_enter
+        trap run_term_leave EXIT
 
-        if [[ -n "$KEY" ]]; then core_key_route "$KEY"; fi
+        while [[ "$QUIT" != 1 && "$LAUNCH" != 1 ]]; do
+            core_frame_draw
+            core_key_rd
 
-        compile_pump
+            if [[ -n "$KEY" ]]; then core_key_route "$KEY"; fi
 
-        if [[ "$LAUNCH_AFTER" == 1 && "$PHASE" == "done" ]]; then
-            LAUNCH_AFTER=0
-            LAUNCH=1
-        fi
-    done
+            compile_pump
 
-    if [[ "$LAUNCH" != 1 ]]; then exit 0; fi
+            if [[ "$LAUNCH_AFTER" == 1 && "$PHASE" == "done" ]]; then
+                LAUNCH_AFTER=0
+                LAUNCH=1
+            fi
+        done
 
-    run_term_leave
-    trap - EXIT
+        if [[ "$LAUNCH" != 1 ]]; then exit 0; fi
+
+        run_term_leave
+        trap - EXIT
+    fi
     logging_line_wr INFO "dangem: launching; path: $OUT_PATH"
     unset TZ DANGEM_TERM_SPAWNED
     cd "$ROOT" || exit 1

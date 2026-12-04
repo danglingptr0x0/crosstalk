@@ -55,7 +55,7 @@ jobs:
       attestations: write
     steps:
       - name: packages
-        run: pacman -Syu --noconfirm --needed cmake ninja nasm pkgconf curl jq git github-cli mingw-w64-gcc pipewire unzip libarchive git-cliff alsa-lib libpulse libx11
+        run: pacman -Syu --noconfirm --needed cmake ninja nasm pkgconf curl jq git github-cli mingw-w64-gcc pipewire zip unzip libarchive git-cliff alsa-lib libpulse libx11
       - name: latest release
         if: inputs.steam
         env:
@@ -155,9 +155,9 @@ jobs:
           cp -r crosstalk/res "$lin/res"
           cp -r crosstalk/res "$win/res"
           tar -cJf "crosstalk-$rel-linux-amd64.tar.xz" -C out "crosstalk-$rel-linux-amd64"
-          bsdtar --format zip -cf "crosstalk-$rel-windows-amd64.zip" -C out "crosstalk-$rel-windows-amd64"
+          (cd out && zip -qrX "../crosstalk-$rel-windows-amd64.zip" "crosstalk-$rel-windows-amd64")
           tar -tvJf "crosstalk-$rel-linux-amd64.tar.xz"
-          bsdtar -tvf "crosstalk-$rel-windows-amd64.zip"
+          unzip -t "crosstalk-$rel-windows-amd64.zip"
           sha512sum "crosstalk-$rel-linux-amd64.tar.xz" "crosstalk-$rel-windows-amd64.zip" "$lin/crosstalk" "$win/crosstalk.exe"
       - name: attest
         if: github.event_name != 'pull_request'
