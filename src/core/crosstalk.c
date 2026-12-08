@@ -14315,7 +14315,7 @@ static uint32_t crosstalk_script_verb_tbl_get(const crosstalk_script_verb_t **ou
         { "wq", 0x0, 0x0, crosstalk_verb_st_quit, "wq; write, then leave to the menu", 0x0 },
         { "qqq", 0x0, 0x0, crosstalk_verb_exit, "qqq; exit the game now", 0x0 },
         { "chat", 0x0, 0x0, crosstalk_verb_chat, "chat; toggle the chat window", 0x0 },
-        { "privacy", 0x0, CROSSTALK_CORE_VERB_PRIVACY_ARG_MAX, crosstalk_verb_privacy, 0x0, 0x0 },
+        { "privacy", 0x0, CROSSTALK_CORE_VERB_PRIVACY_ARG_MAX, crosstalk_verb_privacy, "Disable lobby hosting, prevent the social hub from opening (close if open), and attempt to block screen capture", 0x0 },
         { "totals", 0x0, 0x0, crosstalk_verb_totals, "totals; toggle the totals window", 0x0 },
         { "reset", 0x0, 0x0, crosstalk_verb_term_rst, "reset; reset the terminal and draw everything again", 0x0 },
         { "term", 0x0, CROSSTALK_CORE_VERB_TERM_ARG_MAX, crosstalk_verb_term, "term [port|idx|close [idx]]; terminal tabs; a port opens the next free tab, an idx focuses it", "@sig|host|close" },
