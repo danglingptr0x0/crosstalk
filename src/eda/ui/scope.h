@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "eda/ic/fpga/fpga.h"
+#include "eda/logic/probe.h"
 #include "ui/window.h"
 #include "ui/theme.h"
 
@@ -56,6 +57,7 @@
 #define CROSSTALK_EDA_UI_SCOPE_PERIOD_SAMPLES 16
 #define CROSSTALK_EDA_UI_SCOPE_TAU 6.283185307179586
 #define CROSSTALK_EDA_UI_SCOPE_MID 0.5
+#define CROSSTALK_EDA_UI_SCOPE_DRAIN_CAP 256
 
 typedef enum crosstalk_eda_ui_scope_src
 {
@@ -87,8 +89,8 @@ typedef enum crosstalk_eda_ui_scope_mode
 
 typedef struct crosstalk_eda_ui_scope_sample
 {
-    uint64_t sim_ns;
-    double volt;
+    uint64_t stamp;
+    double level;
 } crosstalk_eda_ui_scope_sample_t;
 
 typedef struct crosstalk_eda_ui_scope_mem_trace
@@ -119,13 +121,14 @@ typedef struct crosstalk_eda_ui_scope_ctx
     char ref[CROSSTALK_EDA_UI_SCOPE_REF_CAP];
     char pin[CROSSTALK_EDA_UI_SCOPE_PIN_CAP];
     char sig[CROSSTALK_EDA_UI_SCOPE_SIG_CAP];
-    uint64_t sig_step_ns;
-    uint64_t sig_ns;
-    uint64_t src_f_hz;
-    uint64_t ns_per_div;
-    uint64_t last_ns;
+    uint64_t sig_step;
+    uint64_t sig_at;
+    uint64_t src_freq;
+    uint64_t div_span;
+    uint64_t last_stamp;
+    uint64_t now;
     double amplitude;
-    double volt_per_div;
+    double div_level;
     uint32_t hd;
     uint32_t cunt;
     uint32_t wave;
@@ -133,7 +136,8 @@ typedef struct crosstalk_eda_ui_scope_ctx
     uint8_t open;
     uint8_t live;
     uint8_t ok;
-    uint8_t pudding[5];
+    uint8_t timed;
+    uint8_t pudding[4];
 } crosstalk_eda_ui_scope_ctx_t;
 
 uint32_t crosstalk_eda_ui_scope_init(crosstalk_eda_ui_scope_ctx_t *ctx);
@@ -142,9 +146,9 @@ uint32_t crosstalk_eda_ui_scope_open_set(crosstalk_eda_ui_scope_ctx_t *ctx, uint
 uint8_t crosstalk_eda_ui_scope_open_is(const crosstalk_eda_ui_scope_ctx_t *ctx);
 uint32_t crosstalk_eda_ui_scope_detach(crosstalk_eda_ui_scope_ctx_t *ctx);
 uint32_t crosstalk_eda_ui_scope_timebase_step(crosstalk_eda_ui_scope_ctx_t *ctx, int32_t dir);
-uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, const char *sig, uint64_t step_ns);
-uint32_t crosstalk_eda_ui_scope_sink_cb(void *user, const uint8_t *bytes, uint32_t len);
-uint32_t crosstalk_eda_ui_scope_capture(crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t sim_ns);
+uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, const char *sig, uint64_t step);
+uint32_t crosstalk_eda_ui_scope_probe_pump(crosstalk_eda_ui_scope_ctx_t *ctx, crosstalk_eda_logic_probe_ctx_t *probes, uint32_t handle, uint64_t clk_period, uint64_t now_at);
+uint32_t crosstalk_eda_ui_scope_capture(crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t stamp);
 uint32_t crosstalk_eda_ui_scope_freq_measure(const crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t *out);
 uint32_t crosstalk_eda_ui_scope_win_reg(crosstalk_eda_ui_scope_ctx_t *ctx, crosstalk_ui_window_ctx_t *win_nav, uint32_t *out_slot);
 uint32_t crosstalk_eda_ui_scope_mem_attach(crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t addr, uint32_t width, uint8_t fixed, const char *label, uint32_t *out_idx);

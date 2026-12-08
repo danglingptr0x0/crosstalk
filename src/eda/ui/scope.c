@@ -25,8 +25,10 @@
 #define SCOPE_RGBA_GREEN_SHIFT 16
 #define SCOPE_RGBA_BLUE_SHIFT 8
 #define SCOPE_STATUS_FMT "%.15s.%.7s %s %.2f Vpp modeled; %u64 Hz / %u64 Hz comp; %u64 ns/div; %.2f V/div"
-#define SCOPE_STATUS_SIG_FMT "%.63s measured; %u64 Hz; %u64 ns/sample; %u64 ns/div; %.2f V/div"
+#define SCOPE_STATUS_SIG_FMT "%u64 Hz; %u64 ns/sample; %u64 ns/div; %.2f V/div"
+#define SCOPE_STATUS_SIG_TIMED_FMT "%u64 Hz; timed; %u64 ns/div; %.2f V/div"
 #define SCOPE_STATUS_MEM_FMT "%.31s: %.3f; "
+#define SCOPE_SIG_RGBA CROSSTALK_UI_THEME_MARK_RGBA
 #define SCOPE_WAVE_SINE_TEXT "sine"
 #define SCOPE_WAVE_SQUARE_TEXT "square"
 
@@ -38,8 +40,8 @@ uint32_t crosstalk_eda_ui_scope_init(crosstalk_eda_ui_scope_ctx_t *ctx)
 
     ctx->win.open = LDG_TRUTH_FALSE;
     ctx->open = LDG_TRUTH_FALSE;
-    ctx->ns_per_div = (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_DEFAULT;
-    ctx->volt_per_div = CROSSTALK_EDA_UI_SCOPE_VOLT_PER_DIV_DEFAULT;
+    ctx->div_span = (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_DEFAULT;
+    ctx->div_level = CROSSTALK_EDA_UI_SCOPE_VOLT_PER_DIV_DEFAULT;
     ctx->amplitude = CROSSTALK_EDA_UI_SCOPE_LOGIC_VOLT;
     ctx->mem_mode = (uint32_t)CROSSTALK_EDA_UI_SCOPE_MODE_YT;
     ctx->xy_x = (uint32_t)UINT32_MAX;
@@ -82,16 +84,18 @@ uint32_t crosstalk_eda_ui_scope_detach(crosstalk_eda_ui_scope_ctx_t *ctx)
     ctx->live = LDG_TRUTH_FALSE;
     ctx->hd = 0;
     ctx->cunt = 0;
-    ctx->src_f_hz = CROSSTALK_EDA_UI_SCOPE_HZ_NONE;
+    ctx->src_freq = CROSSTALK_EDA_UI_SCOPE_HZ_NONE;
     ctx->src = (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_PIN;
     ctx->sig[0] = LDG_STR_TERM;
-    ctx->sig_step_ns = 0;
-    ctx->sig_ns = 0;
+    ctx->sig_step = 0;
+    ctx->sig_at = 0;
+    ctx->now = 0;
+    ctx->timed = LDG_TRUTH_FALSE;
 
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, const char *sig, uint64_t step_ns)
+uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, const char *sig, uint64_t step)
 {
     uint32_t ret = 0;
 
@@ -99,7 +103,7 @@ uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, co
 
     if (ctx->ok != LDG_TRUTH_TRUE) { return LDG_ERR_NOT_INIT; }
 
-    if (step_ns == 0) { return CROSSTALK_EDA_UI_SCOPE_ERR_TIMEBASE; }
+    if (step == 0) { return CROSSTALK_EDA_UI_SCOPE_ERR_TIMEBASE; }
 
     ret = ldg_str_rbrcpy(ctx->sig, sig, (uint64_t)sizeof(ctx->sig));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
@@ -107,46 +111,78 @@ uint32_t crosstalk_eda_ui_scope_sig_attach(crosstalk_eda_ui_scope_ctx_t *ctx, co
     ctx->ref[0] = LDG_STR_TERM;
     ctx->pin[0] = LDG_STR_TERM;
     ctx->src = (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG;
-    ctx->sig_step_ns = step_ns;
-    ctx->sig_ns = 0;
-    ctx->src_f_hz = (uint64_t)LDG_NS_PER_SEC / step_ns;
+    ctx->sig_step = step;
+    ctx->sig_at = 0;
+    ctx->src_freq = (uint64_t)LDG_NS_PER_SEC / step;
     ctx->hd = 0;
     ctx->cunt = 0;
-    ctx->last_ns = 0;
-    ctx->ns_per_div = step_ns * (uint64_t)CROSSTALK_EDA_UI_SCOPE_PERIOD_SAMPLES;
+    ctx->last_stamp = 0;
+    ctx->now = 0;
+    ctx->div_span = step * (uint64_t)CROSSTALK_EDA_UI_SCOPE_PERIOD_SAMPLES;
     ctx->live = LDG_TRUTH_TRUE;
 
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "scope: signal attached; sig: %.63s; step: %u64 ns; ns/div: %u64", sig, step_ns, ctx->ns_per_div);
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "scope: signal attached; sig: %.63s; step: %u64 ns; ns/div: %u64", sig, step, ctx->div_span);
 
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_ui_scope_sink_cb(void *user, const uint8_t *bytes, uint32_t len)
+static uint64_t scope_at_time_get(uint8_t at_timed, uint64_t at, uint64_t clk_period)
 {
-    crosstalk_eda_ui_scope_ctx_t *ctx = (crosstalk_eda_ui_scope_ctx_t *)user;
-    uint32_t at = 0;
+    if (at_timed == LDG_TRUTH_TRUE) { return at / (uint64_t)LDG_PS_PER_NS; }
 
-    if (LDG_UNLIKELY(ctx == 0x0 || bytes == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    return at / (uint64_t)LDG_PS_PER_NS * clk_period + at % (uint64_t)LDG_PS_PER_NS * clk_period / (uint64_t)LDG_PS_PER_NS;
+}
+
+static double scope_level_get(uint64_t val, uint32_t width)
+{
+    double full = 0.0;
+
+    if (width == 0) { return 0.0; }
+
+    if (width >= (uint32_t)(sizeof(uint64_t) * LDG_BYTE_BITS)) { full = (double)UINT64_MAX; }
+    else { full = ldexp((double)CROSSTALK_EDA_UI_SCOPE_FRAC_MAX, (int32_t)width) - CROSSTALK_EDA_UI_SCOPE_FRAC_MAX; }
+
+    return (double)val / full * CROSSTALK_EDA_UI_SCOPE_LOGIC_VOLT;
+}
+
+uint32_t crosstalk_eda_ui_scope_probe_pump(crosstalk_eda_ui_scope_ctx_t *ctx, crosstalk_eda_logic_probe_ctx_t *probes, uint32_t handle, uint64_t clk_period, uint64_t now_at)
+{
+    crosstalk_eda_logic_probe_sample_t drain[CROSSTALK_EDA_UI_SCOPE_DRAIN_CAP];
+    const crosstalk_eda_logic_probe_t *probe = 0x0;
+    uint32_t got = 0;
+    uint32_t idx = 0;
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(ctx == 0x0 || probes == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     if (ctx->live != LDG_TRUTH_TRUE || ctx->src != (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG) { return LDG_ERR_AOK; }
 
-    while (at + (uint32_t)CROSSTALK_EDA_UI_SCOPE_HALF <= len)
+    if (crosstalk_eda_logic_probe_live_is(probes, handle) != LDG_TRUTH_TRUE) { return LDG_ERR_CLOSED; }
+
+    probe = &probes->probe[handle];
+
+    do
     {
-        uint32_t slot = (ctx->hd + ctx->cunt) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
-        uint16_t raw = (uint16_t)((uint32_t)bytes[at] | ((uint32_t)bytes[at + CROSSTALK_EDA_UI_SCOPE_STEP] << (uint32_t)LDG_BYTE_BITS));
-        double turn = (double)(int16_t)raw / CROSSTALK_EDA_UI_SCOPE_SIG_FULL;
+        ret = crosstalk_eda_logic_probe_drain(probes, handle, drain, (uint32_t)CROSSTALK_EDA_UI_SCOPE_DRAIN_CAP, &got);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-        ctx->sig_ns = ctx->sig_ns + ctx->sig_step_ns;
+        for (idx = 0; idx < got; idx++)
+        {
+            uint32_t slot = (ctx->hd + ctx->cunt) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
+            uint64_t stamp = scope_at_time_get(probe->at_timed, drain[idx].at, clk_period);
 
-        ctx->sample[slot].sim_ns = ctx->sig_ns;
-        ctx->sample[slot].volt = (turn + CROSSTALK_EDA_UI_SCOPE_MID) * CROSSTALK_EDA_UI_SCOPE_LOGIC_VOLT;
+            ctx->sample[slot].stamp = stamp;
+            ctx->sample[slot].level = scope_level_get(drain[idx].val, probe->width);
 
-        if (ctx->cunt < (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP) { ctx->cunt = ctx->cunt + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP; }
-        else { ctx->hd = (ctx->hd + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP; }
+            if (ctx->cunt < (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP) { ctx->cunt = ctx->cunt + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP; }
+            else { ctx->hd = (ctx->hd + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP; }
 
-        ctx->last_ns = ctx->sig_ns;
-        at = at + (uint32_t)CROSSTALK_EDA_UI_SCOPE_HALF;
-    }
+            ctx->last_stamp = stamp;
+        }
+    } while (got == (uint32_t)CROSSTALK_EDA_UI_SCOPE_DRAIN_CAP);
+
+    ctx->now = scope_at_time_get(probe->at_timed, now_at, clk_period);
+    if (ctx->now < ctx->last_stamp) { ctx->now = ctx->last_stamp; }
 
     return LDG_ERR_AOK;
 }
@@ -155,18 +191,18 @@ uint32_t crosstalk_eda_ui_scope_timebase_step(crosstalk_eda_ui_scope_ctx_t *ctx,
 {
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    if (dir > 0 && ctx->ns_per_div < (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_MAX) { ctx->ns_per_div = ctx->ns_per_div * (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIMEBASE_STEP; }
+    if (dir > 0 && ctx->div_span < (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_MAX) { ctx->div_span = ctx->div_span * (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIMEBASE_STEP; }
 
-    if (dir < 0 && ctx->ns_per_div > (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_MIN) { ctx->ns_per_div = ctx->ns_per_div / (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIMEBASE_STEP; }
+    if (dir < 0 && ctx->div_span > (uint64_t)CROSSTALK_EDA_UI_SCOPE_NS_PER_DIV_MIN) { ctx->div_span = ctx->div_span / (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIMEBASE_STEP; }
 
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_ui_scope_capture(crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t sim_ns)
+uint32_t crosstalk_eda_ui_scope_capture(crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t stamp)
 {
-    uint64_t period_ns = 0;
-    uint64_t step_ns = 0;
-    uint64_t at_ns = 0;
+    uint64_t period = 0;
+    uint64_t step = 0;
+    uint64_t at_stamp = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
@@ -174,49 +210,49 @@ uint32_t crosstalk_eda_ui_scope_capture(crosstalk_eda_ui_scope_ctx_t *ctx, uint6
 
     if (ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG) { return LDG_ERR_AOK; }
 
-    if (ctx->src_f_hz == 0) { return CROSSTALK_EDA_UI_SCOPE_ERR_NO_SIG; }
+    if (ctx->src_freq == 0) { return CROSSTALK_EDA_UI_SCOPE_ERR_NO_SIG; }
 
-    if (sim_ns <= ctx->last_ns) { return LDG_ERR_AOK; }
+    if (stamp <= ctx->last_stamp) { return LDG_ERR_AOK; }
 
-    period_ns = (uint64_t)LDG_NS_PER_SEC / ctx->src_f_hz;
-    if (period_ns == 0) { period_ns = (uint64_t)CROSSTALK_EDA_UI_SCOPE_EDGE_MIN; }
+    period = (uint64_t)LDG_NS_PER_SEC / ctx->src_freq;
+    if (period == 0) { period = (uint64_t)CROSSTALK_EDA_UI_SCOPE_EDGE_MIN; }
 
-    step_ns = period_ns / (uint64_t)CROSSTALK_EDA_UI_SCOPE_PERIOD_SAMPLES;
-    if (step_ns == 0) { step_ns = (uint64_t)CROSSTALK_EDA_UI_SCOPE_STEP; }
+    step = period / (uint64_t)CROSSTALK_EDA_UI_SCOPE_PERIOD_SAMPLES;
+    if (step == 0) { step = (uint64_t)CROSSTALK_EDA_UI_SCOPE_STEP; }
 
-    if (ctx->last_ns == 0)
+    if (ctx->last_stamp == 0)
     {
-        uint64_t back_ns = (uint64_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP * step_ns;
+        uint64_t back = (uint64_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP * step;
 
-        ctx->last_ns = sim_ns > back_ns ? sim_ns - back_ns : (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIME_ORIG;
+        ctx->last_stamp = stamp > back ? stamp - back : (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIME_ORIG;
     }
 
-    for (at_ns = ctx->last_ns + step_ns; at_ns <= sim_ns; at_ns = at_ns + step_ns)
+    for (at_stamp = ctx->last_stamp + step; at_stamp <= stamp; at_stamp = at_stamp + step)
     {
         uint32_t slot = (ctx->hd + ctx->cunt) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
-        uint64_t in_period = at_ns % period_ns;
-        double turn = (double)in_period / (double)period_ns;
+        uint64_t in_period = at_stamp % period;
+        double turn = (double)in_period / (double)period;
 
-        ctx->sample[slot].sim_ns = at_ns;
+        ctx->sample[slot].stamp = at_stamp;
 
-        if (ctx->wave == (uint32_t)CROSSTALK_EDA_UI_SCOPE_WAVE_SINE) { ctx->sample[slot].volt = ctx->amplitude * CROSSTALK_EDA_UI_SCOPE_MID * (CROSSTALK_EDA_UI_SCOPE_FRAC_MAX + sin(CROSSTALK_EDA_UI_SCOPE_TAU * turn)); }
-        else { ctx->sample[slot].volt = turn < CROSSTALK_EDA_UI_SCOPE_MID ? ctx->amplitude : 0.0; }
+        if (ctx->wave == (uint32_t)CROSSTALK_EDA_UI_SCOPE_WAVE_SINE) { ctx->sample[slot].level = ctx->amplitude * CROSSTALK_EDA_UI_SCOPE_MID * (CROSSTALK_EDA_UI_SCOPE_FRAC_MAX + sin(CROSSTALK_EDA_UI_SCOPE_TAU * turn)); }
+        else { ctx->sample[slot].level = turn < CROSSTALK_EDA_UI_SCOPE_MID ? ctx->amplitude : 0.0; }
 
         if (ctx->cunt < (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP) { ctx->cunt = ctx->cunt + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP; }
         else { ctx->hd = (ctx->hd + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP; }
 
-        ctx->last_ns = at_ns;
+        ctx->last_stamp = at_stamp;
     }
 
-    ctx->last_ns = sim_ns;
+    ctx->last_stamp = stamp;
 
     return LDG_ERR_AOK;
 }
 
 uint32_t crosstalk_eda_ui_scope_freq_measure(const crosstalk_eda_ui_scope_ctx_t *ctx, uint64_t *out)
 {
-    uint64_t first_ns = 0;
-    uint64_t last_ns = 0;
+    uint64_t first_stamp = 0;
+    uint64_t last_stamp = 0;
     double mid = 0.0;
     uint32_t edges = 0;
     uint32_t idx = 0;
@@ -234,19 +270,19 @@ uint32_t crosstalk_eda_ui_scope_freq_measure(const crosstalk_eda_ui_scope_ctx_t 
         uint32_t prev = (ctx->hd + idx - (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
         uint32_t curr = (ctx->hd + idx) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
 
-        if (ctx->sample[prev].volt >= mid) { continue; }
+        if (ctx->sample[prev].level >= mid) { continue; }
 
-        if (ctx->sample[curr].volt < mid) { continue; }
+        if (ctx->sample[curr].level < mid) { continue; }
 
-        if (edges == 0) { first_ns = ctx->sample[curr].sim_ns; }
+        if (edges == 0) { first_stamp = ctx->sample[curr].stamp; }
 
-        last_ns = ctx->sample[curr].sim_ns;
+        last_stamp = ctx->sample[curr].stamp;
         edges = edges + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP;
     }
 
-    if (edges < (uint32_t)CROSSTALK_EDA_UI_SCOPE_EDGE_MIN || last_ns <= first_ns) { return LDG_ERR_EMPTY; }
+    if (edges < (uint32_t)CROSSTALK_EDA_UI_SCOPE_EDGE_MIN || last_stamp <= first_stamp) { return LDG_ERR_EMPTY; }
 
-    *out = (uint64_t)(edges - (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) * (uint64_t)LDG_NS_PER_SEC / (last_ns - first_ns);
+    *out = (uint64_t)(edges - (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) * (uint64_t)LDG_NS_PER_SEC / (last_stamp - first_stamp);
 
     return LDG_ERR_AOK;
 }
@@ -413,16 +449,51 @@ static uint32_t scope_trace_col_get(uint32_t idx)
 
 static uint32_t scope_step_draw(ldg_term_render_t *render, double prev_x, double prev_y, double at_x, double at_y, uint32_t rgba)
 {
+    uint32_t col_lhs = 0;
+    uint32_t col_rhs = 0;
+    uint32_t row_from = 0;
+    uint32_t row_to = 0;
+    uint32_t row_lo = 0;
+    uint32_t row_hi = 0;
+    uint32_t col = 0;
+    uint32_t row = 0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(render == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    ret = crosstalk_ui_cell_line_draw(render, (uint32_t)prev_x, (uint32_t)prev_y, (uint32_t)at_x, (uint32_t)prev_y, rgba);
+    if (render->sample_col_cunt == 0 || render->sample_row_cunt == 0) { return LDG_ERR_AOK; }
+
+    col_lhs = (uint32_t)prev_x / render->sample_col_cunt;
+    col_rhs = (uint32_t)at_x / render->sample_col_cunt;
+    row_from = (uint32_t)prev_y / render->sample_row_cunt;
+    row_to = (uint32_t)at_y / render->sample_row_cunt;
+
+    for (col = col_lhs + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP; col < col_rhs; col = col + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP)
+    {
+        ret = crosstalk_ui_cell_rgba_put(render, col, row_from, CROSSTALK_UI_CELL_CH_LEVEL, (uint64_t)CROSSTALK_UI_CELL_CH_CAP, rgba, 0x0);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+    }
+
+    if (row_to == row_from)
+    {
+        if (col_rhs == col_lhs) { return LDG_ERR_AOK; }
+
+        return crosstalk_ui_cell_rgba_put(render, col_rhs, row_from, CROSSTALK_UI_CELL_CH_LEVEL, (uint64_t)CROSSTALK_UI_CELL_CH_CAP, rgba, 0x0);
+    }
+
+    row_lo = row_from < row_to ? row_from : row_to;
+    row_hi = row_from < row_to ? row_to : row_from;
+
+    for (row = row_lo + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP; row < row_hi; row = row + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP)
+    {
+        ret = crosstalk_ui_cell_rgba_put(render, col_rhs, row, CROSSTALK_UI_CELL_CH_EDGE, (uint64_t)CROSSTALK_UI_CELL_CH_CAP, rgba, 0x0);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+    }
+
+    ret = crosstalk_ui_cell_rgba_put(render, col_rhs, row_from, CROSSTALK_UI_CELL_CH_CORNER, (uint64_t)CROSSTALK_UI_CELL_CH_CAP, rgba, 0x0);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    if ((uint32_t)at_y == (uint32_t)prev_y) { return LDG_ERR_AOK; }
-
-    return crosstalk_ui_cell_line_draw(render, (uint32_t)at_x, (uint32_t)prev_y, (uint32_t)at_x, (uint32_t)at_y, rgba);
+    return crosstalk_ui_cell_rgba_put(render, col_rhs, row_to, CROSSTALK_UI_CELL_CH_CORNER, (uint64_t)CROSSTALK_UI_CELL_CH_CAP, rgba, 0x0);
 }
 
 static uint32_t scope_fade_rgba_get(uint32_t rgba, double fade)
@@ -547,15 +618,15 @@ static uint32_t scope_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *re
     uint64_t fmt_len = 0;
     crosstalk_eda_ui_scope_ctx_t *ctx = (crosstalk_eda_ui_scope_ctx_t *)user;
     char status[CROSSTALK_EDA_UI_SCOPE_STATUS_CAP] = LDG_ARR_ZERO_INIT;
-    uint64_t meas_hz = 0;
-    uint64_t win_lo_ns = 0;
-    uint64_t win_hi_ns = 0;
+    uint64_t meas_freq = 0;
+    uint64_t win_lo = 0;
+    uint64_t win_hi = 0;
     double grid_w = 0.0;
     double grid_h = 0.0;
     double mid_y = 0.0;
     double prev_x = 0.0;
     double prev_y = 0.0;
-    uint64_t span_ns = 0;
+    uint64_t win_span = 0;
     uint32_t plot_row_cunt = 0;
     uint32_t divs_x = 0;
     uint32_t divs_y = 0;
@@ -610,32 +681,35 @@ static uint32_t scope_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *re
 
     if (ctx->cunt == 0) { return crosstalk_ui_cell_rgba_put(render, (uint32_t)SCOPE_ORIG_COL, (uint32_t)SCOPE_IDLE_ROW, CROSSTALK_EDA_UI_SCOPE_DEAD_TEXT, (uint64_t)sizeof(CROSSTALK_EDA_UI_SCOPE_DEAD_TEXT), (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA, 0x0); }
 
-    span_ns = (uint64_t)divs_x * ctx->ns_per_div;
+    win_span = (uint64_t)divs_x * ctx->div_span;
 
-    win_hi_ns = ctx->sample[(ctx->hd + ctx->cunt - (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP].sim_ns;
-    win_lo_ns = win_hi_ns > span_ns ? win_hi_ns - span_ns : (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIME_ORIG;
+    win_hi = ctx->sample[(ctx->hd + ctx->cunt - (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP].stamp;
+    if (ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG && ctx->now > win_hi) { win_hi = ctx->now; }
+
+    win_lo = win_hi > win_span ? win_hi - win_span : (uint64_t)CROSSTALK_EDA_UI_SCOPE_TIME_ORIG;
 
     for (idx = 0; idx < ctx->cunt; idx = idx + (uint32_t)CROSSTALK_EDA_UI_SCOPE_STEP)
     {
         uint32_t slot = (ctx->hd + idx) % (uint32_t)CROSSTALK_EDA_UI_SCOPE_SAMPLE_CAP;
-        uint64_t at_ns = ctx->sample[slot].sim_ns;
-        double at_x = 0.0;
+        uint64_t at_stamp = ctx->sample[slot].stamp;
+        double at_x = (double)SCOPE_PLOT_ORIG;
         double at_y = 0.0;
 
-        if (at_ns < win_lo_ns || win_hi_ns <= win_lo_ns) { continue; }
+        if (win_hi <= win_lo) { break; }
 
-        at_x = (double)(at_ns - win_lo_ns) / (double)ctx->ns_per_div * (double)CROSSTALK_EDA_UI_SCOPE_DIV_SAMPLES;
-        if (at_x > grid_w) { continue; }
+        if (at_stamp >= win_lo) { at_x = (double)(at_stamp - win_lo) / (double)ctx->div_span * (double)CROSSTALK_EDA_UI_SCOPE_DIV_SAMPLES; }
 
-        at_y = mid_y - (ctx->sample[slot].volt - ctx->amplitude * CROSSTALK_EDA_UI_SCOPE_MID) / ctx->volt_per_div * (double)CROSSTALK_EDA_UI_SCOPE_DIV_SAMPLES;
+        if (at_x > grid_w) { break; }
+
+        at_y = mid_y - (ctx->sample[slot].level - ctx->amplitude * CROSSTALK_EDA_UI_SCOPE_MID) / ctx->div_level * (double)CROSSTALK_EDA_UI_SCOPE_DIV_SAMPLES;
 
         if (at_y < (double)SCOPE_PLOT_ORIG) { at_y = (double)SCOPE_PLOT_ORIG; }
 
-        if (at_y > grid_h) { at_y = grid_h; }
+        if (at_y >= grid_h) { at_y = grid_h - (double)CROSSTALK_EDA_UI_SCOPE_STEP; }
 
-        if (have_prev == LDG_TRUTH_TRUE)
+        if (have_prev == LDG_TRUTH_TRUE && at_stamp >= win_lo)
         {
-            ret = scope_step_draw(render, prev_x, prev_y, at_x, at_y, (uint32_t)CROSSTALK_UI_THEME_LIVE_RGBA);
+            ret = scope_step_draw(render, prev_x, prev_y, at_x, at_y, (uint32_t)SCOPE_SIG_RGBA);
             if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
         }
 
@@ -644,10 +718,24 @@ static uint32_t scope_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *re
         have_prev = LDG_TRUTH_TRUE;
     }
 
-    if (crosstalk_eda_ui_scope_freq_measure(ctx, &meas_hz) != LDG_ERR_AOK) { meas_hz = CROSSTALK_EDA_UI_SCOPE_HZ_NONE; }
+    if (have_prev == LDG_TRUTH_TRUE && ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG)
+    {
+        double end_x = (double)(win_hi - win_lo) / (double)ctx->div_span * (double)CROSSTALK_EDA_UI_SCOPE_DIV_SAMPLES;
 
-    if (ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, SCOPE_STATUS_SIG_FMT, ctx->sig, meas_hz, ctx->sig_step_ns, ctx->ns_per_div, ctx->volt_per_div) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; } }
-    else if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, SCOPE_STATUS_FMT, ctx->ref, ctx->pin, ctx->wave == (uint32_t)CROSSTALK_EDA_UI_SCOPE_WAVE_SINE ? SCOPE_WAVE_SINE_TEXT : SCOPE_WAVE_SQUARE_TEXT, ctx->amplitude, meas_hz, ctx->src_f_hz, ctx->ns_per_div, ctx->volt_per_div) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
+        if (end_x > grid_w) { end_x = grid_w; }
+
+        if (end_x > prev_x)
+        {
+            ret = scope_step_draw(render, prev_x, prev_y, end_x, prev_y, (uint32_t)SCOPE_SIG_RGBA);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+        }
+    }
+
+    if (crosstalk_eda_ui_scope_freq_measure(ctx, &meas_freq) != LDG_ERR_AOK) { meas_freq = CROSSTALK_EDA_UI_SCOPE_HZ_NONE; }
+
+    if (ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG && ctx->timed == LDG_TRUTH_TRUE) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, SCOPE_STATUS_SIG_TIMED_FMT, meas_freq, ctx->div_span, ctx->div_level) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; } }
+    else if (ctx->src == (uint32_t)CROSSTALK_EDA_UI_SCOPE_SRC_SIG) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, SCOPE_STATUS_SIG_FMT, meas_freq, ctx->sig_step, ctx->div_span, ctx->div_level) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; } }
+    else if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, SCOPE_STATUS_FMT, ctx->ref, ctx->pin, ctx->wave == (uint32_t)CROSSTALK_EDA_UI_SCOPE_WAVE_SINE ? SCOPE_WAVE_SINE_TEXT : SCOPE_WAVE_SQUARE_TEXT, ctx->amplitude, meas_freq, ctx->src_freq, ctx->div_span, ctx->div_level) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
 
     return crosstalk_ui_cell_rgba_put(render, (uint32_t)SCOPE_ORIG_COL, plot_row_cunt, status, (uint64_t)sizeof(status), (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA, 0x0);
 }

@@ -7,6 +7,7 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include <dangling/core/arith.h>
 #include <dangling/core/bits.h>
 #include <dangling/core/err.h>
 #include <dangling/core/macros.h>
@@ -3208,7 +3209,7 @@ static void crosstalk_indicator_attach(crosstalk_ctx_t *ctx, const char *port)
     ret = crosstalk_eda_logic_stream_open(&ctx->eda.logic_stream, probe_handle, CROSSTALK_EDA_LOGIC_STREAM_DECODE_LEVEL, &stream_handle);
     if (ret != LDG_ERR_AOK) { toast_push(ctx, "no free stream"); return; }
 
-    ret = crosstalk_eda_ui_indicator_bind(&ctx->eda.indicator, stream_handle, width, port);
+    ret = crosstalk_eda_ui_indicator_bind(&ctx->eda.indicator, stream_handle, width, ctx->eda.logic_probe.probe[probe_handle].at_timed, port);
     if (ret != LDG_ERR_AOK) { toast_push(ctx, "signal too wide"); return; }
 
     ret = crosstalk_eda_ui_indicator_open_set(&ctx->eda.indicator, LDG_TRUTH_TRUE);
@@ -3248,14 +3249,6 @@ static void crosstalk_scope_release(crosstalk_ctx_t *ctx)
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return; }
 
-    if (ctx->scope_stream_handle != UINT32_MAX)
-    {
-        ret = crosstalk_eda_logic_stream_close(&ctx->eda.logic_stream, ctx->scope_stream_handle);
-        if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scope: stream close failed; stream: %u32; err: %u32", ctx->scope_stream_handle, ret); }
-
-        ctx->scope_stream_handle = UINT32_MAX;
-    }
-
     if (ctx->scope_probe_handle != UINT32_MAX)
     {
         if (ctx->scope_probe_owned == LDG_TRUTH_TRUE)
@@ -3273,11 +3266,10 @@ static void crosstalk_scope_sig_attach(crosstalk_ctx_t *ctx, const char *port, u
 {
     const crosstalk_hdl_exec_ctx_t *exec = 0x0;
     const crosstalk_hdl_abi_t *abi = 0x0;
-    uint64_t f_hz = 0;
+    uint64_t comp_freq = 0;
     uint64_t freq = 0;
-    uint64_t step_ns = 0;
+    uint64_t step = 0;
     uint32_t probe_handle = UINT32_MAX;
-    uint32_t stream_handle = UINT32_MAX;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0 || port == 0x0)) { return; }
@@ -3290,19 +3282,19 @@ static void crosstalk_scope_sig_attach(crosstalk_ctx_t *ctx, const char *port, u
         return;
     }
 
-    f_hz = ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].comp.f_op;
+    comp_freq = ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].comp.f_op;
 
-    if (crosstalk_eda_clk_domain_freq_get(&ctx->eda.clk, ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].clk_domain, &freq) == LDG_ERR_AOK && freq != 0) { f_hz = freq; }
+    if (crosstalk_eda_clk_domain_freq_get(&ctx->eda.clk, ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].clk_domain, &freq) == LDG_ERR_AOK && freq != 0) { comp_freq = freq; }
 
-    if (f_hz == 0)
+    if (comp_freq == 0)
     {
         if (quiet != LDG_TRUTH_TRUE) { toast_push(ctx, CROSSTALK_CORE_SOUND_NO_CLK_TEXT); }
 
         return;
     }
 
-    step_ns = (uint64_t)LDG_NS_PER_SEC / f_hz;
-    if (step_ns == 0) { step_ns = (uint64_t)CROSSTALK_CORE_SCOPE_STEP_NS_MIN; }
+    step = (uint64_t)LDG_NS_PER_SEC / comp_freq;
+    if (step == 0) { step = (uint64_t)CROSSTALK_CORE_SCOPE_STEP_NS_MIN; }
 
     crosstalk_scope_release(ctx);
 
@@ -3324,20 +3316,7 @@ static void crosstalk_scope_sig_attach(crosstalk_ctx_t *ctx, const char *port, u
 
     ctx->scope_probe_handle = probe_handle;
 
-    ret = crosstalk_eda_logic_stream_open(&ctx->eda.logic_stream, probe_handle, CROSSTALK_EDA_LOGIC_STREAM_DECODE_SAMPLE, &stream_handle);
-    if (ret != LDG_ERR_AOK)
-    {
-        if (quiet != LDG_TRUTH_TRUE) { toast_push(ctx, CROSSTALK_CORE_PIPE_NO_STREAM_TEXT); }
-
-        return;
-    }
-
-    ctx->scope_stream_handle = stream_handle;
-
-    ret = crosstalk_eda_logic_stream_width_set(&ctx->eda.logic_stream, stream_handle, ctx->eda.logic_probe.probe[probe_handle].width);
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scope width set failed"); }
-
-    ret = crosstalk_eda_ui_scope_sig_attach(&ctx->eda.scope, port, step_ns);
+    ret = crosstalk_eda_ui_scope_sig_attach(&ctx->eda.scope, port, step);
     if (ret != LDG_ERR_AOK)
     {
         if (quiet != LDG_TRUTH_TRUE) { toast_push(ctx, CROSSTALK_CORE_SCOPE_FAIL_TEXT); }
@@ -3345,20 +3324,16 @@ static void crosstalk_scope_sig_attach(crosstalk_ctx_t *ctx, const char *port, u
         return;
     }
 
-    ret = crosstalk_eda_logic_stream_sink_add(&ctx->eda.logic_stream, stream_handle, crosstalk_eda_ui_scope_sink_cb, &ctx->eda.scope);
-    if (ret != LDG_ERR_AOK)
-    {
-        if (quiet != LDG_TRUTH_TRUE) { toast_push(ctx, CROSSTALK_CORE_PIPE_NO_SINK_TEXT); }
+    ctx->eda.scope.timed = ctx->eda.logic_probe.probe[probe_handle].at_timed == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 
-        return;
-    }
+    if (ctx->eda.scope.timed == LDG_TRUTH_TRUE) { ctx->eda.scope.div_span = (uint64_t)CROSSTALK_CORE_SCOPE_TIMED_DIV_SPAN; }
 
     ret = crosstalk_eda_ui_scope_open_set(&ctx->eda.scope, LDG_TRUTH_TRUE);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scope open failed"); }
 
     ctx->scope_prog_gen = ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].prog_gen;
 
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "scope: signal probe; port: %.63s; width: %u32; step: %u64 ns; probe: %u32; stream: %u32; gen: %u32", port, ctx->eda.logic_probe.probe[probe_handle].width, step_ns, probe_handle, stream_handle, ctx->scope_prog_gen);
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "scope: signal probe; port: %.63s; width: %u32; step: %u64 ns; probe: %u32; timed: %u32; gen: %u32", port, ctx->eda.logic_probe.probe[probe_handle].width, step, probe_handle, (uint32_t)ctx->eda.logic_probe.probe[probe_handle].at_timed, ctx->scope_prog_gen);
     if (quiet != LDG_TRUTH_TRUE) { toast_push(ctx, CROSSTALK_CORE_SCOPE_SIG_TEXT); }
 }
 
@@ -13329,6 +13304,36 @@ static uint32_t crosstalk_analyzer_sig_attach(crosstalk_ctx_t *ctx, const crosst
     return LDG_ERR_AOK;
 }
 
+static uint32_t crosstalk_time_literal_parse(const char *text, uint64_t *out)
+{
+    char num_text[CROSSTALK_CORE_TIME_NUM_CAP] = LDG_ARR_ZERO_INIT;
+    uint64_t num = 0;
+    uint64_t scale = 0;
+    uint64_t digit_cunt = 0;
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(text == 0x0 || out == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    *out = 0;
+
+    digit_cunt = (uint64_t)strspn(text, CROSSTALK_CORE_TIME_DIGITS);
+    if (digit_cunt == 0 || digit_cunt >= (uint64_t)sizeof(num_text)) { return LDG_ERR_FUNC_ARG_INVALID; }
+
+    memcpy(num_text, text, digit_cunt);
+
+    ret = ldg_str_uint_parse(num_text, (uint32_t)LDG_BASE_DEC, (uint64_t)sizeof(num_text), &num);
+    if (ret != LDG_ERR_AOK) { return ret; }
+
+    if (strcmp(&text[digit_cunt], "ps") == 0) { scale = (uint64_t)CROSSTALK_CORE_TIME_BASE_SCALE; }
+    else if (strcmp(&text[digit_cunt], "ns") == 0) { scale = (uint64_t)LDG_PS_PER_NS; }
+    else if (strcmp(&text[digit_cunt], "us") == 0) { scale = (uint64_t)LDG_PS_PER_US; }
+    else if (strcmp(&text[digit_cunt], "ms") == 0) { scale = (uint64_t)LDG_PS_PER_MS; }
+    else if (strcmp(&text[digit_cunt], "s") == 0) { scale = (uint64_t)LDG_PS_PER_SEC; }
+    else { return LDG_ERR_FUNC_ARG_INVALID; }
+
+    return ldg_arith_uint64_mul(num, scale, out);
+}
+
 static void crosstalk_verb_analyzer(crosstalk_ctx_t *ctx, const char *arg)
 {
     uint64_t fmt_len = 0;
@@ -13340,6 +13345,7 @@ static void crosstalk_verb_analyzer(crosstalk_ctx_t *ctx, const char *arg)
     uint64_t elem_lo = 0;
     uint64_t elem_hi = 0;
     uint64_t elem = 0;
+    uint64_t span_at = 0;
     uint32_t span = 0;
     uint32_t probe_handle = UINT32_MAX;
     uint32_t lane_cunt = 0;
@@ -13384,7 +13390,16 @@ static void crosstalk_verb_analyzer(crosstalk_ctx_t *ctx, const char *arg)
     {
         while (arg[at] == ' ') { at++; }
 
-        if (ldg_str_to_dec(&arg[at], &span) != LDG_ERR_AOK || crosstalk_eda_ui_analyzer_span_set(&ctx->eda.analyzer, (uint64_t)span) != LDG_ERR_AOK)
+        if (crosstalk_eda_ui_analyzer_timed_is(&ctx->eda.analyzer) == LDG_TRUTH_TRUE) { ret = crosstalk_time_literal_parse(&arg[at], &span_at); }
+        else
+        {
+            ret = ldg_str_to_dec(&arg[at], &span);
+            span_at = (uint64_t)span;
+        }
+
+        if (ret == LDG_ERR_AOK) { ret = crosstalk_eda_ui_analyzer_span_set(&ctx->eda.analyzer, span_at); }
+
+        if (ret != LDG_ERR_AOK)
         {
             toast_push(ctx, "analyzer span refused");
             return;
@@ -15786,7 +15801,6 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ctx->sound_probe_handle = UINT32_MAX;
     ctx->sound_stream_handle = UINT32_MAX;
     ctx->scope_probe_handle = UINT32_MAX;
-    ctx->scope_stream_handle = UINT32_MAX;
     ctx->dsu_probe_handle = UINT32_MAX;
     ctx->dsu_stream_handle = UINT32_MAX;
     ctx->serial_rx_probe_handle = UINT32_MAX;
@@ -19292,13 +19306,30 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         ret = crosstalk_eda_sound_tick(&ctx->eda.sound, ctx->dt);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "sound tick failed"); }
 
+        {
+            const crosstalk_eda_ic_fpga_slot_t *term_slot = &ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT];
+            uint8_t timed = crosstalk_hdl_exec_timed_is(&term_slot->exec) == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
+
+            ret = crosstalk_eda_ui_analyzer_now_set(&ctx->eda.analyzer, timed == LDG_TRUTH_TRUE ? term_slot->exec.now : term_slot->cycles_run, timed);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "analyzer now set failed; err: %u32", ret); }
+        }
+
+        if (ctx->scope_probe_handle != UINT32_MAX)
+        {
+            const crosstalk_eda_ic_fpga_slot_t *scope_slot = &ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT];
+            uint64_t now_at = ctx->eda.logic_probe.probe[ctx->scope_probe_handle].at_timed == LDG_TRUTH_TRUE ? scope_slot->exec.now : scope_slot->cycles_run;
+
+            ret = crosstalk_eda_ui_scope_probe_pump(&ctx->eda.scope, &ctx->eda.logic_probe, ctx->scope_probe_handle, ctx->eda.scope.sig_step * (uint64_t)LDG_PS_PER_NS, now_at);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_CLOSED)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scope probe pump failed; err: %u32", ret); }
+        }
+
         if (crosstalk_eda_ui_scope_open_is(&ctx->eda.scope) == LDG_TRUTH_TRUE)
         {
-            uint64_t scope_ns = 0;
+            uint64_t scope_stamp = 0;
 
-            if (crosstalk_eda_clk_sim_ns_get(&ctx->eda.clk, ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].clk_domain, &scope_ns) == LDG_ERR_AOK)
+            if (crosstalk_eda_clk_sim_ns_get(&ctx->eda.clk, ctx->eda.fpga.slot[CROSSTALK_CORE_TERM_SLOT].clk_domain, &scope_stamp) == LDG_ERR_AOK)
             {
-                ret = crosstalk_eda_ui_scope_capture(&ctx->eda.scope, scope_ns);
+                ret = crosstalk_eda_ui_scope_capture(&ctx->eda.scope, scope_stamp);
                 if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "scope capture failed"); }
             }
         }

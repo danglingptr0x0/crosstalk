@@ -7,6 +7,8 @@
 
 #include "eda/logic/stream.h"
 
+#define STREAM_DRAIN_LAST_BACK 1
+
 static uint32_t stream_sinks_feed(crosstalk_eda_logic_stream_t *stream, const uint8_t *bytes, uint32_t len)
 {
     uint32_t idx = 0;
@@ -158,8 +160,8 @@ uint32_t crosstalk_eda_logic_stream_pump(crosstalk_eda_logic_stream_ctx_t *ctx, 
 
             if (stream->decode == (uint32_t)CROSSTALK_EDA_LOGIC_STREAM_DECODE_LEVEL)
             {
-                stream->level_val = ctx->drain[cunt - 1].val;
-                stream->level_cycle = ctx->drain[cunt - 1].cycle;
+                stream->level_val = ctx->drain[cunt - (uint32_t)STREAM_DRAIN_LAST_BACK].val;
+                stream->level_cycle = ctx->drain[cunt - (uint32_t)STREAM_DRAIN_LAST_BACK].at;
                 continue;
             }
 
@@ -178,8 +180,8 @@ uint32_t crosstalk_eda_logic_stream_pump(crosstalk_eda_logic_stream_ctx_t *ctx, 
             }
             else { for (pos = 0; pos < cunt; pos++) { ctx->byte[pos] = (uint8_t)(ctx->drain[pos].val & (uint64_t)CROSSTALK_EDA_LOGIC_STREAM_BYTE_MASK); } }
 
-            stream->level_val = ctx->drain[cunt - 1].val;
-            stream->level_cycle = ctx->drain[cunt - 1].cycle;
+            stream->level_val = ctx->drain[cunt - (uint32_t)STREAM_DRAIN_LAST_BACK].val;
+            stream->level_cycle = ctx->drain[cunt - (uint32_t)STREAM_DRAIN_LAST_BACK].at;
 
             ret = stream_sinks_feed(stream, ctx->byte, stream->decode == (uint32_t)CROSSTALK_EDA_LOGIC_STREAM_DECODE_SAMPLE ? cunt * (uint32_t)CROSSTALK_EDA_LOGIC_STREAM_SAMPLE_BYTES : cunt);
             if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }

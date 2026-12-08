@@ -12,6 +12,11 @@
 #define CROSSTALK_UI_CELL_RGBA_BLUE_SHIFT 8
 #define CROSSTALK_UI_CELL_PANE_RGBA 0x000000FFU
 #define CROSSTALK_UI_CELL_MNEMONIC_RGBA 0xFFC24AFFU
+#define CROSSTALK_UI_CELL_CH_LEVEL "-"
+#define CROSSTALK_UI_CELL_CH_EDGE "|"
+#define CROSSTALK_UI_CELL_CH_CORNER "+"
+#define CROSSTALK_UI_CELL_CH_CROSS "X"
+#define CROSSTALK_UI_CELL_CH_CAP 2
 
 uint32_t crosstalk_ui_cell_color_get(uint32_t rgba, ldg_term_render_color_t *out);
 uint32_t crosstalk_ui_cell_rgba_put(ldg_term_render_t *render, uint32_t col, uint32_t row, const char *text, uint64_t cap, uint32_t fg_rgba, uint32_t *out_w);

@@ -19,7 +19,7 @@
 
 typedef struct crosstalk_eda_logic_probe_sample
 {
-    uint64_t cycle;
+    uint64_t at;
     uint64_t val;
 } crosstalk_eda_logic_probe_sample_t;
 
@@ -42,7 +42,8 @@ typedef struct crosstalk_eda_logic_probe
     uint8_t live;
     uint8_t abi_ck;
     uint8_t host;
-    uint8_t pudding[5];
+    uint8_t at_timed;
+    uint8_t pudding[4];
 } crosstalk_eda_logic_probe_t;
 
 typedef struct crosstalk_eda_logic_probe_ctx
@@ -58,13 +59,13 @@ uint32_t crosstalk_eda_logic_probe_shutdown(crosstalk_eda_logic_probe_ctx_t *ctx
 uint32_t crosstalk_eda_logic_probe_attach(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, const char *port, uint32_t *out);
 uint32_t crosstalk_eda_logic_probe_period_attach(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, const char *port, uint64_t period, uint32_t *out);
 uint32_t crosstalk_eda_logic_probe_host_attach(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const char *port, uint32_t width, uint32_t *out);
-uint32_t crosstalk_eda_logic_probe_sample_push(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, uint64_t val, uint64_t cycle);
+uint32_t crosstalk_eda_logic_probe_sample_push(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, uint64_t val, uint64_t at);
 uint32_t crosstalk_eda_logic_probe_sel_parse(const char *port, char *out_base, uint32_t cap, uint64_t *out_lo, uint64_t *out_hi);
 uint32_t crosstalk_eda_logic_probe_find(const crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const char *port, uint32_t *out);
 uint32_t crosstalk_eda_logic_probe_detach(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle);
 uint32_t crosstalk_eda_logic_probe_slot_detach(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx);
 uint32_t crosstalk_eda_logic_probe_abi_rst(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx);
-uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, uint64_t cycle);
+uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, uint64_t at);
 uint32_t crosstalk_eda_logic_probe_drain(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, crosstalk_eda_logic_probe_sample_t *out, uint32_t cap, uint32_t *out_cunt);
 uint32_t crosstalk_eda_logic_probe_dropped_get(const crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, uint64_t *out);
 uint32_t crosstalk_eda_logic_probe_port_get(const crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, const char **out);

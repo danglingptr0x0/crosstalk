@@ -98,7 +98,7 @@ static void stackview_pump(crosstalk_eda_ui_stackview_ctx_t *ctx)
 
         if (crosstalk_eda_logic_probe_drain(ctx->probes, ctx->lane[lane_idx].probe_handle, drain, (uint32_t)STACKVIEW_DRAIN_CAP, &got) != LDG_ERR_AOK) { continue; }
 
-        for (idx = 0; idx < got; idx++) { stackview_ring_push(&ctx->lane[lane_idx], drain[idx].cycle, drain[idx].val); }
+        for (idx = 0; idx < got; idx++) { stackview_ring_push(&ctx->lane[lane_idx], drain[idx].at, drain[idx].val); }
     }
 }
 

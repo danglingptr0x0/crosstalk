@@ -1972,6 +1972,12 @@ uint32_t crosstalk_hdl_exec_time_adv(crosstalk_hdl_exec_ctx_t *ctx, uint64_t unt
             if (ctx->done == LDG_TRUTH_TRUE || active != LDG_TRUTH_TRUE) { break; }
         }
 
+        if (ctx->time_slot_cb != 0x0)
+        {
+            res = ctx->time_slot_cb(ctx->time_slot_user, ctx->now);
+            if (LDG_UNLIKELY(res != LDG_ERR_AOK)) { return res; }
+        }
+
         if (ctx->done == LDG_TRUTH_TRUE) { break; }
 
         next = UINT64_MAX;
@@ -2008,4 +2014,14 @@ uint8_t crosstalk_hdl_exec_timed_is(const crosstalk_hdl_exec_ctx_t *ctx)
     if (LDG_UNLIKELY(ctx->ir_ctx == 0x0)) { return LDG_ERR_NOT_INIT; }
 
     return ctx->ir_ctx->timed == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
+}
+
+uint32_t crosstalk_hdl_exec_time_slot_cb_set(crosstalk_hdl_exec_ctx_t *ctx, crosstalk_hdl_exec_time_slot_cb_t cb, void *user)
+{
+    if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    ctx->time_slot_cb = cb;
+    ctx->time_slot_user = user;
+
+    return LDG_ERR_AOK;
 }

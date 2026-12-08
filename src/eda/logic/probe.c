@@ -20,6 +20,7 @@
 #define PROBE_HEX_MARK_UPPER 'X'
 #define PROBE_HEX_PREFIX_LEN 2
 #define PROBE_NUM_CAP 24
+#define PROBE_RING_ADV 1
 
 static uint32_t probe_num_parse(const char *text, uint64_t len, uint64_t *out)
 {
@@ -175,6 +176,7 @@ uint32_t crosstalk_eda_logic_probe_host_attach(crosstalk_eda_logic_probe_ctx_t *
     probe->width = width;
     probe->elem = CROSSTALK_EDA_LOGIC_PROBE_ELEM_NONE;
     probe->last_val = 0x0;
+    probe->at_timed = LDG_TRUTH_FALSE;
     probe->period = 0x0;
     probe->next_cycle = 0x0;
 
@@ -191,7 +193,7 @@ uint32_t crosstalk_eda_logic_probe_host_attach(crosstalk_eda_logic_probe_ctx_t *
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_logic_probe_sample_push(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, uint64_t val, uint64_t cycle)
+uint32_t crosstalk_eda_logic_probe_sample_push(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t handle, uint64_t val, uint64_t at)
 {
     crosstalk_eda_logic_probe_t *probe = 0x0;
     uint32_t slot = 0;
@@ -211,9 +213,9 @@ uint32_t crosstalk_eda_logic_probe_sample_push(crosstalk_eda_logic_probe_ctx_t *
     }
 
     slot = probe->hd & (uint32_t)CROSSTALK_EDA_LOGIC_PROBE_RING_MASK;
-    probe->ring[slot].cycle = cycle;
+    probe->ring[slot].at = at;
     probe->ring[slot].val = val;
-    LDG_ST_RELEASE(probe->hd, probe->hd + 1);
+    LDG_ST_RELEASE(probe->hd, probe->hd + (uint32_t)PROBE_RING_ADV);
 
     probe->last_val = val;
 
@@ -288,6 +290,7 @@ uint32_t crosstalk_eda_logic_probe_attach(crosstalk_eda_logic_probe_ctx_t *ctx, 
     probe->width = exec != 0x0 ? exec->ir_ctx->sigs[sig_idx].width : (uint32_t)CROSSTALK_EDA_LOGIC_PROBE_EMU_WIDTH;
     probe->elem = elem;
     probe->last_val = last_val;
+    probe->at_timed = (exec != 0x0 && crosstalk_hdl_exec_timed_is(exec) == LDG_TRUTH_TRUE) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 
     ret = ldg_str_rbrcpy(probe->port, port, (uint64_t)sizeof(probe->port));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
@@ -375,7 +378,7 @@ uint32_t crosstalk_eda_logic_probe_abi_rst(crosstalk_eda_logic_probe_ctx_t *ctx,
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, uint64_t cycle)
+uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t *ctx, uint32_t slot_idx, const crosstalk_hdl_exec_ctx_t *exec, const crosstalk_hdl_abi_t *abi, uint64_t at)
 {
     uint8_t packed = (abi != 0x0 && abi->ok == LDG_TRUTH_TRUE) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
     uint32_t idx = 0;
@@ -418,9 +421,9 @@ uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t 
 
         if (probe->period != 0x0)
         {
-            if (cycle < probe->next_cycle) { continue; }
+            if (at < probe->next_cycle) { continue; }
 
-            probe->next_cycle = cycle + probe->period;
+            probe->next_cycle = at + probe->period;
         }
 
         if (probe->elem != CROSSTALK_EDA_LOGIC_PROBE_ELEM_NONE) { if (packed == LDG_TRUTH_TRUE) { val = abi->mem_ld(probe->abi_sig, probe->elem); }
@@ -440,9 +443,9 @@ uint32_t crosstalk_eda_logic_probe_cycle_sample(crosstalk_eda_logic_probe_ctx_t 
         }
 
         slot = probe->hd & (uint32_t)CROSSTALK_EDA_LOGIC_PROBE_RING_MASK;
-        probe->ring[slot].cycle = cycle;
+        probe->ring[slot].at = at;
         probe->ring[slot].val = val;
-        LDG_ST_RELEASE(probe->hd, probe->hd + 1);
+        LDG_ST_RELEASE(probe->hd, probe->hd + (uint32_t)PROBE_RING_ADV);
     }
 
     return LDG_ERR_AOK;

@@ -48,9 +48,13 @@ typedef struct crosstalk_hdl_exec_nrw
     uint32_t width;
 } crosstalk_hdl_exec_nrw_t;
 
+typedef uint32_t (*crosstalk_hdl_exec_time_slot_cb_t)(void *user, uint64_t now);
+
 typedef struct crosstalk_hdl_exec_ctx
 {
     const crosstalk_hdl_ir_t *ir_ctx;
+    crosstalk_hdl_exec_time_slot_cb_t time_slot_cb;
+    void *time_slot_user;
     const char *src;
     uint64_t *vals;
     uint64_t *vals_hi;
@@ -105,5 +109,6 @@ uint32_t crosstalk_hdl_exec_step(crosstalk_hdl_exec_ctx_t *ctx);
 uint32_t crosstalk_hdl_exec_cycle(crosstalk_hdl_exec_ctx_t *ctx, uint32_t clk_sig);
 uint32_t crosstalk_hdl_exec_time_adv(crosstalk_hdl_exec_ctx_t *ctx, uint64_t until, uint64_t *out);
 uint8_t crosstalk_hdl_exec_timed_is(const crosstalk_hdl_exec_ctx_t *ctx);
+uint32_t crosstalk_hdl_exec_time_slot_cb_set(crosstalk_hdl_exec_ctx_t *ctx, crosstalk_hdl_exec_time_slot_cb_t cb, void *user);
 
 #endif

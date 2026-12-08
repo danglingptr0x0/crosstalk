@@ -45,13 +45,15 @@ typedef struct crosstalk_eda_ui_indicator_ctx
     uint8_t live;
     uint8_t ok;
     uint8_t acc_on;
+    uint8_t timed;
+    uint8_t pudding[7];
 } crosstalk_eda_ui_indicator_ctx_t;
 
 uint32_t crosstalk_eda_ui_indicator_init(crosstalk_eda_ui_indicator_ctx_t *ctx);
 uint32_t crosstalk_eda_ui_indicator_shutdown(crosstalk_eda_ui_indicator_ctx_t *ctx);
 uint32_t crosstalk_eda_ui_indicator_open_set(crosstalk_eda_ui_indicator_ctx_t *ctx, uint8_t open);
 uint8_t crosstalk_eda_ui_indicator_open_is(const crosstalk_eda_ui_indicator_ctx_t *ctx);
-uint32_t crosstalk_eda_ui_indicator_bind(crosstalk_eda_ui_indicator_ctx_t *ctx, uint32_t stream_handle, uint32_t width, const char *port);
+uint32_t crosstalk_eda_ui_indicator_bind(crosstalk_eda_ui_indicator_ctx_t *ctx, uint32_t stream_handle, uint32_t width, uint8_t timed, const char *port);
 uint32_t crosstalk_eda_ui_indicator_acc_set(crosstalk_eda_ui_indicator_ctx_t *ctx, const uint64_t *acc, uint32_t cunt);
 uint32_t crosstalk_eda_ui_indicator_acc_clear(crosstalk_eda_ui_indicator_ctx_t *ctx);
 uint32_t crosstalk_eda_ui_indicator_win_reg(crosstalk_eda_ui_indicator_ctx_t *ctx, crosstalk_ui_window_ctx_t *win_nav, const crosstalk_eda_logic_stream_ctx_t *streams, uint32_t *out_slot);

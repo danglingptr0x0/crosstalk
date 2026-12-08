@@ -12,6 +12,7 @@
 #include "ui/cell.h"
 
 #define INDICATOR_STATUS_FMT "%.31s 0x%X64 cycle %u64"
+#define INDICATOR_STATUS_TIMED_FMT "%.31s 0x%X64 at %u64 ps"
 #define INDICATOR_BIT_FMT "%u32"
 #define INDICATOR_STEP 1
 #define INDICATOR_ORIG_COL 0
@@ -65,7 +66,7 @@ uint8_t crosstalk_eda_ui_indicator_open_is(const crosstalk_eda_ui_indicator_ctx_
     return ctx->win.open != LDG_TRUTH_FALSE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 }
 
-uint32_t crosstalk_eda_ui_indicator_bind(crosstalk_eda_ui_indicator_ctx_t *ctx, uint32_t stream_handle, uint32_t width, const char *port)
+uint32_t crosstalk_eda_ui_indicator_bind(crosstalk_eda_ui_indicator_ctx_t *ctx, uint32_t stream_handle, uint32_t width, uint8_t timed, const char *port)
 {
     uint32_t ret = 0;
 
@@ -75,6 +76,7 @@ uint32_t crosstalk_eda_ui_indicator_bind(crosstalk_eda_ui_indicator_ctx_t *ctx, 
 
     ctx->stream_handle = stream_handle;
     ctx->width = width;
+    ctx->timed = timed == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
     ctx->live = LDG_TRUTH_TRUE;
 
     ret = ldg_str_rbrcpy(ctx->port, port, (uint64_t)sizeof(ctx->port));
@@ -166,7 +168,7 @@ static uint32_t indicator_draw_cb(uint64_t win_id, void *user, ldg_term_render_t
     char status[CROSSTALK_EDA_UI_INDICATOR_STATUS_CAP] = LDG_ARR_ZERO_INIT;
     char bit_text[CROSSTALK_EDA_UI_INDICATOR_BIT_CAP] = LDG_ARR_ZERO_INIT;
     uint64_t val = 0;
-    uint64_t cycle = 0;
+    uint64_t at = 0;
     uint32_t gap_cells = 0;
     uint32_t lamp_w = 0;
     uint32_t idx = 0;
@@ -180,7 +182,7 @@ static uint32_t indicator_draw_cb(uint64_t win_id, void *user, ldg_term_render_t
 
     if (ctx->live != LDG_TRUTH_TRUE) { return indicator_idle_draw(render); }
 
-    ret = crosstalk_eda_logic_stream_level_get(ctx->streams, ctx->stream_handle, &val, &cycle);
+    ret = crosstalk_eda_logic_stream_level_get(ctx->streams, ctx->stream_handle, &val, &at);
     if (ret != LDG_ERR_AOK)
     {
         ctx->live = LDG_TRUTH_FALSE;
@@ -209,7 +211,7 @@ static uint32_t indicator_draw_cb(uint64_t win_id, void *user, ldg_term_render_t
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
     }
 
-    if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, INDICATOR_STATUS_FMT, ctx->port, val, cycle) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
+    if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, ctx->timed == LDG_TRUTH_TRUE ? INDICATOR_STATUS_TIMED_FMT : INDICATOR_STATUS_FMT, ctx->port, val, at) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
 
     ret = crosstalk_ui_cell_rgba_put(render, (uint32_t)INDICATOR_ORIG_COL, (uint32_t)INDICATOR_STATUS_ROW, status, (uint64_t)sizeof(status), (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA, 0x0);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }

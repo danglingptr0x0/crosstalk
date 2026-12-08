@@ -1533,6 +1533,36 @@ uint32_t crosstalk_eda_ic_fpga_abi_set(crosstalk_eda_ic_fpga_ctx_t *ctx, uint32_
     return LDG_ERR_AOK;
 }
 
+typedef struct fpga_time_slot_ctx
+{
+    crosstalk_eda_ic_fpga_ctx_t *ctx;
+    uint32_t slot_idx;
+    uint8_t probes_on;
+    uint8_t display_on;
+    uint8_t pudding[2];
+} fpga_time_slot_ctx_t;
+
+static uint32_t fpga_time_slot_cb(void *user, uint64_t now)
+{
+    fpga_time_slot_ctx_t *time_slot = (fpga_time_slot_ctx_t *)user;
+    crosstalk_eda_ic_fpga_slot_t *slot = 0x0;
+    uint32_t ret = LDG_ERR_AOK;
+
+    if (LDG_UNLIKELY(time_slot == 0x0 || time_slot->ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    slot = &time_slot->ctx->slot[time_slot->slot_idx];
+
+    if (time_slot->probes_on == LDG_TRUTH_TRUE)
+    {
+        ret = crosstalk_eda_logic_probe_cycle_sample(time_slot->ctx->probes, time_slot->slot_idx, &slot->exec, slot->abi, now);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+    }
+
+    if (time_slot->display_on == LDG_TRUTH_TRUE) { ret = crosstalk_eda_io_display_cycle_sample(time_slot->ctx->display, time_slot->slot_idx, &slot->exec, slot->abi); }
+
+    return ret;
+}
+
 uint32_t crosstalk_eda_ic_fpga_cycles_run(crosstalk_eda_ic_fpga_ctx_t *ctx, uint32_t slot_idx, uint64_t cycles, uint64_t *out_done)
 {
     crosstalk_eda_ic_fpga_slot_t *slot = 0x0;
@@ -1572,6 +1602,7 @@ uint32_t crosstalk_eda_ic_fpga_cycles_run(crosstalk_eda_ic_fpga_ctx_t *ctx, uint
 
     if (packed != LDG_TRUTH_TRUE && crosstalk_hdl_exec_timed_is(&slot->exec) == LDG_TRUTH_TRUE)
     {
+        fpga_time_slot_ctx_t time_slot = LDG_STRUCT_ZERO_INIT;
         uint64_t span = 0;
         uint64_t until = 0;
         uint64_t reached = 0;
@@ -1581,7 +1612,22 @@ uint32_t crosstalk_eda_ic_fpga_cycles_run(crosstalk_eda_ic_fpga_ctx_t *ctx, uint
         span = (cycles / slot->comp.f_op * LDG_NS_PER_SEC + cycles % slot->comp.f_op * LDG_NS_PER_SEC / slot->comp.f_op) * LDG_PS_PER_NS;
         if (ldg_arith_uint64_add(slot->exec.now, span, &until) != LDG_ERR_AOK) { until = UINT64_MAX; }
 
+        time_slot.ctx = ctx;
+        time_slot.slot_idx = slot_idx;
+        time_slot.probes_on = probes_on;
+        time_slot.display_on = display_on;
+
+        if (probes_on == LDG_TRUTH_TRUE || display_on == LDG_TRUTH_TRUE)
+        {
+            ret = crosstalk_hdl_exec_time_slot_cb_set(&slot->exec, fpga_time_slot_cb, &time_slot);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+        }
+
         ret = crosstalk_hdl_exec_time_adv(&slot->exec, until, &reached);
+
+        slot->exec.time_slot_cb = 0x0;
+        slot->exec.time_slot_user = 0x0;
+
         if (ret != LDG_ERR_AOK)
         {
             slot->hlt = LDG_TRUTH_TRUE;
@@ -1591,10 +1637,6 @@ uint32_t crosstalk_eda_ic_fpga_cycles_run(crosstalk_eda_ic_fpga_ctx_t *ctx, uint
 
         slot->cycles_run = slot->cycles_run + cycles;
         *out_done = cycles;
-
-        if (probes_on == LDG_TRUTH_TRUE) { crosstalk_eda_logic_probe_cycle_sample(ctx->probes, slot_idx, &slot->exec, slot->abi, slot->cycles_run); }
-
-        if (display_on == LDG_TRUTH_TRUE) { crosstalk_eda_io_display_cycle_sample(ctx->display, slot_idx, &slot->exec, slot->abi); }
 
         if (ctx->cycle_cb != 0x0)
         {

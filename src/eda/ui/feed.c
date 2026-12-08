@@ -113,7 +113,7 @@ static uint32_t feed_pump(crosstalk_eda_ui_feed_ctx_t *ctx)
                 ctx->event_hd = (ctx->event_hd + 1) % (uint32_t)CROSSTALK_EDA_UI_FEED_EVENT_CAP;
             }
 
-            ctx->event[at].cycle = drain[idx].cycle;
+            ctx->event[at].cycle = drain[idx].at;
             ctx->event[at].val = drain[idx].val;
             ctx->event[at].lane_idx = lane_idx;
         }

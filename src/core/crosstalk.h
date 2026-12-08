@@ -259,6 +259,10 @@
 #define CROSSTALK_CORE_CLK_FAIL_TEXT "could not hold that clock"
 #define CROSSTALK_CORE_SCOPE_STEP_NS_MIN 1
 #define CROSSTALK_CORE_SCOPE_SIG_TEXT "scope on the signal"
+#define CROSSTALK_CORE_SCOPE_TIMED_DIV_SPAN 10
+#define CROSSTALK_CORE_TIME_DIGITS "0123456789"
+#define CROSSTALK_CORE_TIME_NUM_CAP 21
+#define CROSSTALK_CORE_TIME_BASE_SCALE 1
 #define CROSSTALK_CORE_SCOPE_FAIL_TEXT "the scope refused that signal"
 #define CROSSTALK_CORE_QUIT_GUARD_MS 120000
 #define CROSSTALK_CORE_QUIT_GUARD_TEXT "no write since the last change; q! to leave anyway"
@@ -1050,9 +1054,9 @@ typedef struct crosstalk_ctx
     uint32_t sound_probe_handle;
     uint32_t sound_stream_handle;
     uint32_t scope_probe_handle;
-    uint32_t scope_stream_handle;
     uint32_t pack_prog_gen;
     uint32_t scope_prog_gen;
+    uint8_t scope_pudding[4];
     uint64_t event_fault_step;
     uint8_t event_fault_has;
     uint8_t event_fault_pudding[7];
