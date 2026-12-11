@@ -64,6 +64,9 @@
 #define MENU_ROOM_START_TEXT "Start"
 #define MENU_ROOM_LEAVE_TEXT "Leave"
 #define MENU_ROOM_BUILD_TEXT "Keep building"
+#define MENU_SEL_CONTROL_ROWS 5U
+#define MENU_SEL_KEY_NEXT 'j'
+#define MENU_SEL_KEY_PREV 'k'
 #define MENU_SEL_EMPTY_TEXT "No boards found"
 #define MENU_SEL_TRUNC_TEXT "List truncated; some boards not shown"
 #define MENU_SEL_WSHOP_TEXT "Show Workshop items"
@@ -220,29 +223,29 @@ static uint8_t menu_vert_key(const ldg_term_key_event_t *key, crosstalk_game_men
     return LDG_TRUTH_FALSE;
 }
 
-static uint8_t menu_list_key(const ldg_term_key_event_t *key, crosstalk_game_menu_nav_t *nav, uint32_t cunt)
+static uint8_t menu_list_key(uint8_t key, crosstalk_game_menu_nav_t *nav, uint32_t cunt)
 {
     if (cunt == 0) { return LDG_TRUTH_FALSE; }
 
     if (nav->row >= cunt) { nav->row = cunt - MENU_STEP; }
 
-    if (key->key == (uint8_t)LDG_TERM_KEY_UP)
+    if (key == (uint8_t)LDG_TERM_KEY_UP)
     {
         if (nav->row != 0) { nav->row--; }
 
         return LDG_TRUTH_TRUE;
     }
 
-    if (key->key == (uint8_t)LDG_TERM_KEY_DOWN)
+    if (key == (uint8_t)LDG_TERM_KEY_DOWN)
     {
         if (nav->row + MENU_STEP < cunt) { nav->row++; }
 
         return LDG_TRUTH_TRUE;
     }
 
-    if (key->key == (uint8_t)LDG_TERM_KEY_PAGE_UP) { nav->row = nav->row > (uint32_t)MENU_LIST_ROWS ? nav->row - (uint32_t)MENU_LIST_ROWS : (uint32_t)MENU_ROW_FIRST; return LDG_TRUTH_TRUE; }
+    if (key == (uint8_t)LDG_TERM_KEY_PAGE_UP) { nav->row = nav->row > (uint32_t)MENU_LIST_ROWS ? nav->row - (uint32_t)MENU_LIST_ROWS : (uint32_t)MENU_ROW_FIRST; return LDG_TRUTH_TRUE; }
 
-    if (key->key == (uint8_t)LDG_TERM_KEY_PAGE_DOWN) { nav->row = nav->row + (uint32_t)MENU_LIST_ROWS < cunt ? nav->row + (uint32_t)MENU_LIST_ROWS : cunt - MENU_STEP; return LDG_TRUTH_TRUE; }
+    if (key == (uint8_t)LDG_TERM_KEY_PAGE_DOWN) { nav->row = nav->row + (uint32_t)MENU_LIST_ROWS < cunt ? nav->row + (uint32_t)MENU_LIST_ROWS : cunt - MENU_STEP; return LDG_TRUTH_TRUE; }
 
     return LDG_TRUTH_FALSE;
 }
@@ -379,7 +382,7 @@ static uint32_t menu_title_put(ldg_term_render_t *render, const ldg_term_rect_t 
     return ret;
 }
 
-static uint32_t menu_list_put(ldg_term_render_t *render, uint32_t col, uint32_t *row, uint32_t width, crosstalk_game_menu_nav_t *nav, const char *items, uint32_t cunt, uint8_t lit, const uint8_t *lock, uint32_t armed_row, const char *empty_text)
+static uint32_t menu_list_put(ldg_term_render_t *render, uint32_t col, uint32_t *row, uint32_t width, uint32_t visible_rows, crosstalk_game_menu_nav_t *nav, const char *items, uint32_t cunt, uint8_t lit, const uint8_t *lock, uint32_t armed_row, const char *empty_text)
 {
     char seg[MENU_SEG_CAP] = LDG_ARR_ZERO_INIT;
     ldg_term_render_color_t fg = LDG_STRUCT_ZERO_INIT;
@@ -389,18 +392,20 @@ static uint32_t menu_list_put(ldg_term_render_t *render, uint32_t col, uint32_t 
     if (cunt == 0)
     {
         ret = menu_line_put(render, col, *row, empty_text, (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA);
-        *row = *row + (uint32_t)MENU_LIST_ROWS;
+        *row = *row + visible_rows;
 
         return ret;
     }
 
     if (nav->row >= cunt) { nav->row = cunt - MENU_STEP; }
 
+    if (nav->scroll > (cunt > visible_rows ? cunt - visible_rows : 0)) { nav->scroll = cunt > visible_rows ? cunt - visible_rows : 0; }
+
     if (nav->row < nav->scroll) { nav->scroll = nav->row; }
 
-    if (nav->row >= nav->scroll + (uint32_t)MENU_LIST_ROWS) { nav->scroll = nav->row - (uint32_t)MENU_LIST_ROWS + MENU_STEP; }
+    if (nav->row >= nav->scroll + visible_rows) { nav->scroll = nav->row - visible_rows + MENU_STEP; }
 
-    for (uint32_t at = 0; at < (uint32_t)MENU_LIST_ROWS && nav->scroll + at < cunt; at++)
+    for (uint32_t at = 0; at < visible_rows && nav->scroll + at < cunt; at++)
     {
         uint32_t idx = nav->scroll + at;
         uint32_t fg_rgba = CROSSTALK_UI_THEME_TEXT_RGBA;
@@ -433,7 +438,7 @@ static uint32_t menu_list_put(ldg_term_render_t *render, uint32_t col, uint32_t 
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
     }
 
-    *row = *row + (uint32_t)MENU_LIST_ROWS;
+    *row = *row + visible_rows;
 
     return LDG_ERR_AOK;
 }
@@ -696,7 +701,7 @@ uint32_t crosstalk_game_menu_mp_draw(ldg_term_render_t *render, const ldg_term_r
     menu_field_fix(nav, (uint32_t)MENU_MP_CUNT, mask);
 
     ret = menu_title_put(render, rect, &row, MENU_MP_TITLE_TEXT);
-    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, nav, lobby_items, lobby_cunt, nav->field == (uint32_t)MENU_MP_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, transport_idx == (uint32_t)MENU_MP_TRANSPORT_LAN ? MENU_MP_EMPTY_LAN_TEXT : MENU_MP_EMPTY_TEXT); }
+    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, MENU_LIST_ROWS, nav, lobby_items, lobby_cunt, nav->field == (uint32_t)MENU_MP_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, transport_idx == (uint32_t)MENU_MP_TRANSPORT_LAN ? MENU_MP_EMPTY_LAN_TEXT : MENU_MP_EMPTY_TEXT); }
 
     if (ret == LDG_ERR_AOK) { ret = menu_btn_put(render, rect->col, &row, MENU_MP_REFRESH_TEXT, nav->field == (uint32_t)MENU_MP_REFRESH ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE); }
 
@@ -744,7 +749,7 @@ uint32_t crosstalk_game_menu_mp_key_isr(const ldg_term_key_event_t *key, crossta
 
     if (nav->field == (uint32_t)MENU_MP_LIST)
     {
-        if (menu_list_key(key, nav, lobby_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
+        if (menu_list_key(key->key, nav, lobby_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
         if (key->key == (uint8_t)LDG_TERM_KEY_ENTER && lobby_cunt > 0 && nav->row < lobby_cunt)
         {
@@ -804,7 +809,7 @@ uint32_t crosstalk_game_menu_room_draw(ldg_term_render_t *render, const ldg_term
     menu_field_fix(nav, (uint32_t)MENU_RM_CUNT, menu_rm_mask_get(is_host, rdy));
 
     ret = menu_title_put(render, rect, &row, MENU_ROOM_TITLE_TEXT);
-    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, nav, member_items, member_cunt, nav->field == (uint32_t)MENU_RM_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, ""); }
+    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, MENU_LIST_ROWS, nav, member_items, member_cunt, nav->field == (uint32_t)MENU_RM_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, ""); }
 
     if (ret == LDG_ERR_AOK) { ret = menu_toggle_put(render, rect->col, &row, MENU_ROOM_RDY_TEXT, rdy != LDG_TRUTH_FALSE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, nav->field == (uint32_t)MENU_RM_RDY ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE); }
 
@@ -836,7 +841,7 @@ uint32_t crosstalk_game_menu_room_key_isr(const ldg_term_key_event_t *key, cross
 
     if (nav->field == (uint32_t)MENU_RM_LIST)
     {
-        if (menu_list_key(key, nav, member_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; }
+        if (menu_list_key(key->key, nav, member_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; }
 
         return LDG_ERR_AOK;
     }
@@ -865,7 +870,7 @@ uint32_t crosstalk_game_menu_extras_draw(ldg_term_render_t *render, const ldg_te
     menu_field_fix(nav, (uint32_t)MENU_EX_CUNT, (uint32_t)LDG_BIT(MENU_EX_CUNT) - MENU_STEP);
 
     ret = menu_title_put(render, rect, &row, MENU_EXTRAS_TITLE_TEXT);
-    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, nav, items, item_cunt, nav->field == (uint32_t)MENU_EX_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, MENU_EXTRAS_EMPTY_TEXT); }
+    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, MENU_LIST_ROWS, nav, items, item_cunt, nav->field == (uint32_t)MENU_EX_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, MENU_EXTRAS_EMPTY_TEXT); }
 
     if (ret == LDG_ERR_AOK) { ret = menu_btn_put(render, rect->col, &row, MENU_EXTRAS_OPEN_TEXT, nav->field == (uint32_t)MENU_EX_OPEN ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE); }
 
@@ -890,7 +895,7 @@ uint32_t crosstalk_game_menu_extras_key_isr(const ldg_term_key_event_t *key, cro
 
     if (menu_tab_key(key, nav, (uint32_t)MENU_EX_CUNT, mask) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
-    if (nav->field == (uint32_t)MENU_EX_LIST && menu_list_key(key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
+    if (nav->field == (uint32_t)MENU_EX_LIST && menu_list_key(key->key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
     if (nav->field != (uint32_t)MENU_EX_LIST && menu_vert_key(key, nav, (uint32_t)MENU_EX_CUNT, mask) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
@@ -919,7 +924,7 @@ uint32_t crosstalk_game_menu_credits_draw(ldg_term_render_t *render, const ldg_t
     menu_field_fix(nav, (uint32_t)MENU_CR_CUNT, (uint32_t)LDG_BIT(MENU_CR_CUNT) - MENU_STEP);
 
     ret = menu_title_put(render, rect, &row, MENU_CREDITS_TITLE_TEXT);
-    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, nav, items, item_cunt, nav->field == (uint32_t)MENU_CR_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, MENU_CREDITS_EMPTY_TEXT); }
+    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, MENU_LIST_ROWS, nav, items, item_cunt, nav->field == (uint32_t)MENU_CR_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, 0x0, UINT32_MAX, MENU_CREDITS_EMPTY_TEXT); }
 
     if (ret == LDG_ERR_AOK) { ret = menu_btn_put(render, rect->col, &row, MENU_SEL_BACK_TEXT, nav->field == (uint32_t)MENU_CR_BACK ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE); }
 
@@ -941,7 +946,7 @@ uint32_t crosstalk_game_menu_credits_key_isr(const ldg_term_key_event_t *key, cr
 
     if (menu_tab_key(key, nav, (uint32_t)MENU_CR_CUNT, mask) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
-    if (nav->field == (uint32_t)MENU_CR_LIST && menu_list_key(key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
+    if (nav->field == (uint32_t)MENU_CR_LIST && menu_list_key(key->key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
     if (nav->field == (uint32_t)MENU_CR_BACK && key->key == (uint8_t)LDG_TERM_KEY_ENTER)
     {
@@ -964,14 +969,21 @@ static uint8_t menu_sel_row_lock_is(const uint8_t *lock, uint32_t item_cunt, uin
 uint32_t crosstalk_game_menu_board_sel_draw(ldg_term_render_t *render, const ldg_term_rect_t *rect, crosstalk_game_menu_nav_t *nav, const char *items, const uint8_t *lock, uint32_t item_cunt, uint8_t truncated, uint32_t armed_row, uint8_t wshop_on)
 {
     uint32_t row = 0;
+    uint32_t reserved_rows = MENU_STEP + MENU_ROW_GAP + MENU_SEL_CONTROL_ROWS;
+    uint32_t visible_rows = 0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(render == 0x0 || rect == 0x0 || nav == 0x0 || items == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     menu_field_fix(nav, (uint32_t)MENU_BS_CUNT, (uint32_t)LDG_BIT(MENU_BS_CUNT) - MENU_STEP);
 
+    if (truncated != 0) { reserved_rows++; }
+
+    visible_rows = rect->row_cunt > reserved_rows ? rect->row_cunt - reserved_rows : MENU_STEP;
+    if (visible_rows > MENU_LIST_ROWS) { visible_rows = MENU_LIST_ROWS; }
+
     ret = menu_title_put(render, rect, &row, MENU_SEL_TITLE_TEXT);
-    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, nav, items, item_cunt, nav->field == (uint32_t)MENU_BS_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, lock, armed_row, MENU_SEL_EMPTY_TEXT); }
+    if (ret == LDG_ERR_AOK) { ret = menu_list_put(render, rect->col, &row, rect->col_cunt, visible_rows, nav, items, item_cunt, nav->field == (uint32_t)MENU_BS_LIST ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE, lock, armed_row, MENU_SEL_EMPTY_TEXT); }
 
     if (ret == LDG_ERR_AOK && truncated != 0)
     {
@@ -1008,7 +1020,12 @@ uint32_t crosstalk_game_menu_board_sel_key_isr(const ldg_term_key_event_t *key, 
 
     if (nav->field == (uint32_t)MENU_BS_LIST)
     {
-        if (menu_list_key(key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
+        uint8_t list_key = key->key;
+
+        if (list_key == (uint8_t)LDG_TERM_KEY_NONE) { if (key->codepoint == (uint32_t)MENU_SEL_KEY_NEXT) { list_key = (uint8_t)LDG_TERM_KEY_DOWN; }
+            else if (key->codepoint == (uint32_t)MENU_SEL_KEY_PREV) { list_key = (uint8_t)LDG_TERM_KEY_UP; } }
+
+        if (menu_list_key(list_key, nav, item_cunt) == LDG_TRUTH_TRUE) { *consumed = LDG_TRUTH_TRUE; return LDG_ERR_AOK; }
 
         if (item_cunt == 0 || nav->row >= item_cunt) { return LDG_ERR_AOK; }
 

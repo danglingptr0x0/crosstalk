@@ -10,6 +10,7 @@
 #include "core/shot.h"
 #include "core/task.h"
 #include "core/watch.h"
+#include "game/save.h"
 #include "ui/window.h"
 #include "ui/key.h"
 #include "ui/theme.h"
@@ -737,7 +738,7 @@ typedef struct crosstalk_core_win_nav_entry
 #define CROSSTALK_CORE_DEMO_SV_NAME "demo.sv"
 #define CROSSTALK_CORE_DEMO_KEEP_NAME "demo_modified.sv"
 #define CROSSTALK_CORE_DEMO_WATCH_CAP (1ULL * LDG_MIB)
-#define CROSSTALK_CORE_DEMO_KEEP_TEXT "your demo edits are kept in demo_modified.sv"
+#define CROSSTALK_CORE_DEMO_KEEP_TEXT "Modified demo saved to " CROSSTALK_CORE_DEMO_KEEP_NAME
 #define CROSSTALK_CORE_TERM_DUMP_WORD "dump"
 #define CROSSTALK_CORE_PTY_POOL_MIB 48
 #define CROSSTALK_CORE_TERM_POOL_MIB 32
@@ -1192,6 +1193,9 @@ typedef struct crosstalk_ctx
     uint8_t perf_pudding[4];
     char res_dir[LDG_IO_PATH_MAX];
     char font_path[LDG_IO_PATH_MAX];
+    crosstalk_game_save_pending_t save_pending;
+    uint8_t *save_io_buff;
+    uint32_t save_action;
     char save_path[LDG_IO_PATH_MAX];
     char editor_file[LDG_IO_PATH_MAX];
     char save_dir[LDG_IO_PATH_MAX];
@@ -1268,12 +1272,11 @@ typedef struct crosstalk_ctx
     uint32_t newproject_pick_cunt;
     uint8_t board_sel_wshop_on;
     uint8_t editor_kind;
-    uint8_t reverse_setup_pending;
     uint8_t emu_default_pending;
     uint8_t newproject_kind;
     uint8_t rtl_restore_pending;
     uint8_t demo_pending;
-    uint8_t newproject_pudding[1];
+    uint8_t newproject_pudding[2];
     uint32_t app_id;
     uint32_t pipe_handle;
     uint8_t card_kind;

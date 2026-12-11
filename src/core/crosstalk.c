@@ -835,7 +835,7 @@ static void conf_sync(crosstalk_ctx_t *ctx)
     if (memcmp(&ctx->conf_saved, &ctx->game.settings, sizeof(ctx->conf_saved)) == 0) { return; }
 
     ctx->conf_saved = ctx->game.settings;
-    ret = crosstalk_game_save_conf_wr(&ctx->game.settings, ctx->conf_path);
+    ret = crosstalk_game_save_conf_wr(&ctx->game.settings, ctx->conf_path, ctx->save_io_buff);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: conf write failed; path: %s; err: %u32", ctx->conf_path, ret);
@@ -1629,6 +1629,7 @@ static uint32_t ld_begin(crosstalk_ctx_t *ctx, crosstalk_game_ld_kind_t kind, cr
 
     ctx->game.ld.kind = kind;
     ctx->game.ld.tgt = tgt;
+    ctx->game.ld.orig = ctx->game.screen;
     ctx->game.ld.total = total;
     ctx->game.ld.settings_present = 0;
     ctx->game.ld.state_present = 0;
@@ -1638,7 +1639,6 @@ static uint32_t ld_begin(crosstalk_ctx_t *ctx, crosstalk_game_ld_kind_t kind, cr
     LDG_ST_RELEASE(ctx->game.ld.done, 0);
     ctx->game.ld_active = LDG_TRUTH_TRUE;
     ctx->game.ld_finalized = LDG_TRUTH_FALSE;
-    ctx->game.screen = CROSSTALK_GAME_SCREEN_LD;
     ctx->ld_frames = 0;
 
     ret = ldg_thread_pool_submit(&ctx->game.ld_pool, ld_worker, ctx);
@@ -1648,6 +1648,8 @@ static uint32_t ld_begin(crosstalk_ctx_t *ctx, crosstalk_game_ld_kind_t kind, cr
         return ret;
     }
 
+    ctx->toast_until_ms = 0;
+    ctx->game.screen = CROSSTALK_GAME_SCREEN_LD;
     return LDG_ERR_AOK;
 }
 
@@ -2520,11 +2522,10 @@ static uint32_t crosstalk_layout_sect_build(crosstalk_ctx_t *ctx, uint8_t **out_
 
     for (at = 0; at < (uint32_t)CROSSTALK_CORE_EDITOR_KIND_CUNT; at++) { dir_len[at] = 0; }
 
-    if (ctx->save_path[0] != LDG_STR_TERM) { if (crosstalk_layout_sect_dir_rd(ctx->save_path, dir_len, &disk_buff, &disk_len) != LDG_ERR_AOK)
-        {
-            disk_buff = 0x0;
-            disk_len = 0;
-        }
+    if (ctx->save_path[0] != LDG_STR_TERM)
+    {
+        ret = crosstalk_layout_sect_dir_rd(ctx->save_path, dir_len, &disk_buff, &disk_len);
+        if (ret != LDG_ERR_AOK && ret != LDG_ERR_IO_NOT_FOUND && ret != LDG_ERR_NOT_FOUND) { return ret; }
     }
 
     dir_len[ctx->editor_kind] = slot_len;
@@ -2922,18 +2923,17 @@ static uint32_t crosstalk_reng_sect_build(crosstalk_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-static uint32_t ld_finalize(crosstalk_ctx_t *ctx)
+static uint32_t ld_apply(crosstalk_ctx_t *ctx)
 {
+    uint32_t proj_idx = UINT32_MAX;
     uint32_t ret = 0;
-
-    if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    ret = LDG_LD_ACQUIRE(ctx->game.ld.err);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "crosstalk: ld_finalize; kind: %u32; ld_err: %u32", (uint32_t)ctx->game.ld.kind, ret);
+    uint8_t reverse = ctx->game.ld.tgt == CROSSTALK_GAME_SCREEN_EDITOR && ctx->editor_kind == (uint8_t)CROSSTALK_CORE_NEWPROJECT_KIND_REVERSE;
 
     if (ctx->game.ld.kind == CROSSTALK_LD_NEW || ctx->game.ld.kind == CROSSTALK_LD_BARE)
     {
         if (crosstalk_game_credit_init(&ctx->game.credit) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: credit rst failed"); }
+
+        if (ctx->save_dir[0] != LDG_STR_TERM) { ctx->save_path[0] = LDG_STR_TERM; }
 
         ctx->credit_time_seen = 0;
     }
@@ -2944,19 +2944,27 @@ static uint32_t ld_finalize(crosstalk_ctx_t *ctx)
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: project author; name: %s; steam_id: %u64; account: %u32", ctx->game.author_name, ctx->game.author_steam_id, (uint32_t)(ctx->game.author_steam_id & (uint64_t)UINT32_MAX));
     }
 
-    if (ret == LDG_ERR_AOK && (ctx->game.ld.kind == CROSSTALK_LD_FILE || ctx->game.ld.preloaded != 0) && ctx->game.ld.settings_present != 0) { settings_apply(ctx); }
+    if ((ctx->game.ld.kind == CROSSTALK_LD_FILE || ctx->game.ld.preloaded != 0) && ctx->game.ld.settings_present != 0) { settings_apply(ctx); }
 
     if (ctx->game.ld.kind != CROSSTALK_LD_STARTUP || ctx->game.ld.preloaded != 0)
     {
         ret = crosstalk_layout_default_apply(ctx, LDG_TRUTH_TRUE);
-        if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: window layout defaults failed; err: %u32", ret); }
+        if (ret != LDG_ERR_AOK)
+        {
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: window layout defaults failed; err: %u32", ret);
+            if (reverse) { return ret; }
+        }
     }
 
     if (ctx->game.ld.kind == CROSSTALK_LD_FILE || ctx->game.ld.preloaded != 0)
     {
         ret = crosstalk_layout_sect_restore(ctx);
         if (ret == LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: window layout restored"); }
-        else if (ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: window layout restore failed; err: %u32", ret); }
+        else if (ret != LDG_ERR_NOT_FOUND)
+        {
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: window layout restore failed; err: %u32", ret);
+            if (reverse) { return ret; }
+        }
 
         ret = crosstalk_calc_sect_restore(ctx);
         if (ret == LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: calc state restored"); }
@@ -2964,7 +2972,11 @@ static uint32_t ld_finalize(crosstalk_ctx_t *ctx)
 
         ret = crosstalk_reng_sect_restore(ctx);
         if (ret == LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: project layer restored"); }
-        else if (ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: project layer restore failed; err: %u32", ret); }
+        else if (ret != LDG_ERR_NOT_FOUND)
+        {
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: project layer restore failed; err: %u32", ret);
+            if (reverse) { return ret; }
+        }
 
         ret = crosstalk_emu_sect_restore(ctx);
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: emu stat restore failed; err: %u32", ret); }
@@ -2974,11 +2986,38 @@ static uint32_t ld_finalize(crosstalk_ctx_t *ctx)
 
         ret = crosstalk_re_sect_restore(ctx);
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: re stat restore failed; err: %u32", ret); }
-
-        ctx->rtl_restore_pending = LDG_TRUTH_TRUE;
     }
 
-    ctx->game.screen = ctx->game.ld.tgt;
+    if (reverse)
+    {
+        ret = crosstalk_reng_proj_find(&ctx->reng, ctx->board_name, &proj_idx);
+        if (ret == LDG_ERR_NOT_FOUND)
+        {
+            ret = crosstalk_reng_proj_add(&ctx->reng, ctx->board_name, (uint32_t)CROSSTALK_RENG_KIND_REVERSE, ctx->save_path, 0, &proj_idx);
+            if (ret == LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: reverse project created; name: %.63s; idx: %u32", ctx->board_name, proj_idx); }
+        }
+
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+        ret = crosstalk_reng_sel_set(&ctx->reng, proj_idx);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+    }
+
+    if (ctx->game.ld.kind == CROSSTALK_LD_FILE || ctx->game.ld.preloaded != 0) { ctx->rtl_restore_pending = LDG_TRUTH_TRUE; }
+
+    return LDG_ERR_AOK;
+}
+
+static uint32_t ld_finalize(crosstalk_ctx_t *ctx)
+{
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    ret = LDG_LD_ACQUIRE(ctx->game.ld.err);
+    if (ret == LDG_ERR_AOK) { ret = ld_apply(ctx); }
+
+    ctx->game.screen = ret == LDG_ERR_AOK ? ctx->game.ld.tgt : ctx->game.ld.orig;
     ctx->game.ld_finalized = LDG_TRUTH_TRUE;
     ctx->game.ld_active = LDG_TRUTH_FALSE;
 
@@ -10114,13 +10153,26 @@ static void crosstalk_chat_dock(crosstalk_ctx_t *ctx)
     if (ctx->chat.win.rect_y < CROSSTALK_CORE_DESK_FRAC_ORIG) { ctx->chat.win.rect_y = CROSSTALK_CORE_DESK_FRAC_ORIG; }
 }
 
+typedef enum crosstalk_save_action
+{
+    CROSSTALK_SAVE_MANUAL,
+    CROSSTALK_SAVE_AUTOMATIC,
+    CROSSTALK_SAVE_SCRIPT,
+    CROSSTALK_SAVE_QUIT,
+    CROSSTALK_SAVE_COMPLETE
+} crosstalk_save_action_t;
+
 static void crosstalk_verb_st(crosstalk_ctx_t *ctx, const char *arg)
 {
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0 || arg == 0x0)) { return; }
 
+    if (ctx->save_pending.frame != 0x0) { return; }
+
     ret = crosstalk_core_save_wr(ctx);
+    if (ctx->save_pending.frame != 0x0) { ctx->save_action = CROSSTALK_SAVE_SCRIPT; return; }
+
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: cmdline st; err: %u32", ret);
     if (ret != LDG_ERR_AOK) { return; }
 
@@ -10155,7 +10207,13 @@ static void crosstalk_verb_st_quit(crosstalk_ctx_t *ctx, const char *arg)
 {
     if (LDG_UNLIKELY(ctx == 0x0 || arg == 0x0)) { return; }
 
+    if (ctx->save_pending.frame != 0x0) { return; }
+
     crosstalk_verb_st(ctx, arg);
+    if (ctx->save_pending.frame != 0x0) { ctx->save_action = CROSSTALK_SAVE_QUIT; return; }
+
+    if (ctx->save_action != CROSSTALK_SAVE_COMPLETE) { return; }
+
     crosstalk_exit_event_run(ctx);
     crosstalk_menu_quit(ctx);
 }
@@ -11952,11 +12010,10 @@ static uint32_t crosstalk_script_sect_build(crosstalk_ctx_t *ctx, uint8_t **out_
     ret = crosstalk_eda_script_state_serialize(&ctx->eda.script, 0x0, CROSSTALK_GAME_SAVE_SIZE_PROBE, &slot_len);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    if (ctx->save_path[0] != LDG_STR_TERM) { if (crosstalk_script_sect_dir_rd(ctx->save_path, dir_len, &disk_buff, &disk_len) != LDG_ERR_AOK)
-        {
-            disk_buff = 0x0;
-            disk_len = 0;
-        }
+    if (ctx->save_path[0] != LDG_STR_TERM)
+    {
+        ret = crosstalk_script_sect_dir_rd(ctx->save_path, dir_len, &disk_buff, &disk_len);
+        if (ret != LDG_ERR_AOK && ret != LDG_ERR_IO_NOT_FOUND && ret != LDG_ERR_NOT_FOUND) { return ret; }
     }
 
     dir_len[ctx->editor_kind] = slot_len;
@@ -15958,6 +16015,10 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ret = ldg_mem_pool_create(0x0, (uint64_t)CROSSTALK_CORE_TERM_POOL_MIB * (uint64_t)LDG_MIB, &ctx->eda.term_pool);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term pool create failed"); }
 
+    if (ret == LDG_ERR_AOK) { ret = ldg_mem_pool_alloc(ctx->eda.term_pool, CROSSTALK_GAME_SAVE_IO_BYTES, (void **)&ctx->save_io_buff); }
+
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
     ret = crosstalk_eda_ui_term_init(&ctx->eda.term);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term init failed"); }
 
@@ -16491,17 +16552,223 @@ static void crosstalk_board_preview_refresh(crosstalk_ctx_t *ctx, uint32_t row)
     ctx->board_preview_ok = LDG_TRUTH_TRUE;
 }
 
+static uint32_t crosstalk_save_prepare(crosstalk_ctx_t *ctx, const char *path)
+{
+    crosstalk_game_save_editor_sect_t editor_sect[CROSSTALK_SAVE_EDITOR_SECT_CAP] = LDG_ARR_ZERO_INIT;
+    uint8_t *layout_buff = 0x0;
+    uint8_t *rtl_buff = 0x0;
+    uint8_t *script_buff = 0x0;
+    uint8_t *calc_buff = 0x0;
+    uint8_t *term_buff = 0x0;
+    uint8_t *crt_buff = 0x0;
+    uint8_t *emu_buff = 0x0;
+    uint32_t layout_len = 0;
+    uint32_t rtl_len = 0;
+    uint32_t script_len = 0;
+    uint32_t calc_len = 0;
+    uint32_t term_len = 0;
+    uint32_t crt_len = 0;
+    uint32_t emu_len = 0;
+    const uint8_t *music_blob = 0x0;
+    uint32_t music_len = 0;
+    uint32_t re_len = 0;
+    uint32_t editor_sect_cunt = 0;
+    uint32_t ret = LDG_ERR_AOK;
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_layout_sect_build(ctx, &layout_buff, &layout_len); }
+
+    if (ret == LDG_ERR_AOK && layout_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_LAYOUT;
+        editor_sect[editor_sect_cunt].blob = layout_buff;
+        editor_sect[editor_sect_cunt].blob_len = layout_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_rtl_sect_build(ctx, &rtl_buff, &rtl_len); }
+
+    if (ret == LDG_ERR_AOK && rtl_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RTL;
+        editor_sect[editor_sect_cunt].blob = rtl_buff;
+        editor_sect[editor_sect_cunt].blob_len = rtl_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_script_sect_build(ctx, &script_buff, &script_len); }
+
+    if (ret == LDG_ERR_AOK && script_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_SCRIPT;
+        editor_sect[editor_sect_cunt].blob = script_buff;
+        editor_sect[editor_sect_cunt].blob_len = script_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_calc_sect_build(ctx, &calc_buff, &calc_len); }
+
+    if (ret == LDG_ERR_AOK && calc_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CALC;
+        editor_sect[editor_sect_cunt].blob = calc_buff;
+        editor_sect[editor_sect_cunt].blob_len = calc_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_reng_sect_build(ctx); }
+
+    if (ret == LDG_ERR_AOK && ctx->reng_sect_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RENG;
+        editor_sect[editor_sect_cunt].blob = ctx->reng_sect_buff;
+        editor_sect[editor_sect_cunt].blob_len = ctx->reng_sect_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_term_sect_build(ctx, &term_buff, &term_len); }
+
+    if (ret == LDG_ERR_AOK && term_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_TERM;
+        editor_sect[editor_sect_cunt].blob = term_buff;
+        editor_sect[editor_sect_cunt].blob_len = term_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_crt_sect_build(ctx, &crt_buff, &crt_len); }
+
+    if (ret == LDG_ERR_AOK && crt_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CRT;
+        editor_sect[editor_sect_cunt].blob = crt_buff;
+        editor_sect[editor_sect_cunt].blob_len = crt_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_emu_sect_build(ctx, &emu_buff, &emu_len); }
+
+    if (ret == LDG_ERR_AOK && emu_buff != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_EMU;
+        editor_sect[editor_sect_cunt].blob = emu_buff;
+        editor_sect[editor_sect_cunt].blob_len = emu_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_music_stat_serialize(&ctx->music, &music_blob, &music_len); }
+
+    if (ret == LDG_ERR_AOK && music_blob != 0x0)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_MUSIC;
+        editor_sect[editor_sect_cunt].blob = music_blob;
+        editor_sect[editor_sect_cunt].blob_len = music_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_re_stat_serialize(&ctx->re_stat, ctx->re_stat_blob, (uint32_t)sizeof(ctx->re_stat_blob), &re_len); }
+
+    if (ret == LDG_ERR_AOK)
+    {
+        editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RE;
+        editor_sect[editor_sect_cunt].blob = ctx->re_stat_blob;
+        editor_sect[editor_sect_cunt].blob_len = re_len;
+        editor_sect_cunt++;
+    }
+
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_save_prepare(&ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, path, &ctx->save_pending); }
+
+    if (layout_buff != 0x0) { ldg_mem_dealloc(layout_buff); }
+
+    if (rtl_buff != 0x0) { ldg_mem_dealloc(rtl_buff); }
+
+    if (script_buff != 0x0) { ldg_mem_dealloc(script_buff); }
+
+    if (calc_buff != 0x0) { ldg_mem_dealloc(calc_buff); }
+
+    if (term_buff != 0x0) { ldg_mem_dealloc(term_buff); }
+
+    if (crt_buff != 0x0) { ldg_mem_dealloc(crt_buff); }
+
+    if (emu_buff != 0x0) { ldg_mem_dealloc(emu_buff); }
+
+    return ret;
+}
+
+static uint32_t crosstalk_save_finish(crosstalk_ctx_t *ctx, uint32_t ret)
+{
+    uint32_t action = ctx->save_action;
+    uint32_t ach = 0;
+
+    if (ctx->save_pending.frame != 0x0 && ldg_mem_dealloc(ctx->save_pending.frame) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: frame release failed"); }
+
+    ctx->save_pending.frame = 0x0;
+    ctx->save_action = CROSSTALK_SAVE_MANUAL;
+    if (ret == LDG_ERR_CANCELED) { toast_push(ctx, "Save aborted"); return ret; }
+
+    if (ret != LDG_ERR_AOK)
+    {
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "save failed; err: %u32", ret);
+        toast_push(ctx, "Save failed");
+        return ret;
+    }
+
+    if (action == CROSSTALK_SAVE_AUTOMATIC)
+    {
+        ctx->mp_busy = LDG_TRUTH_FALSE;
+        crosstalk_net_libresteam_lobby_busy_set(&ctx->libresteam_net, LDG_TRUTH_FALSE);
+        ctx->game.paused = LDG_TRUTH_FALSE;
+        ctx->game.screen = CROSSTALK_GAME_SCREEN_MP;
+        ctx->menu_sel = (uint32_t)CROSSTALK_MENU_SEL_FIRST;
+        return LDG_ERR_AOK;
+    }
+
+    memcpy(ctx->save_path, ctx->save_pending.path, sizeof(ctx->save_path));
+    ctx->st_time_ms = ldg_time_epoch_ms_get();
+    ctx->save_action = CROSSTALK_SAVE_COMPLETE;
+    toast_push(ctx, "Saved");
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "save ok");
+    ach = crosstalk_game_progression_achievement_unlock_req(CROSSTALK_GAME_PROGRESSION_FIRST_SAVE, CROSSTALK_APP_ID, &ctx->progression_queue);
+    if (ach != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "crosstalk: ach first_save; err: %u32", ach); }
+
+    if (action == CROSSTALK_SAVE_SCRIPT || action == CROSSTALK_SAVE_QUIT) { crosstalk_event_fire(ctx, (uint32_t)CROSSTALK_EDA_SCRIPT_EVENT_ST); }
+
+    if (action == CROSSTALK_SAVE_QUIT)
+    {
+        crosstalk_exit_event_run(ctx);
+        crosstalk_menu_quit(ctx);
+    }
+
+    return LDG_ERR_AOK;
+}
+
+static uint32_t crosstalk_save_request(crosstalk_ctx_t *ctx, const char *path, uint32_t action)
+{
+    uint32_t ret = 0;
+
+    if (ctx->save_pending.frame != 0x0) { return LDG_ERR_BUSY; }
+
+    ctx->save_action = action;
+    ctx->save_pending.previous_size = 0;
+    ret = crosstalk_save_prepare(ctx, path);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_save_publish(&ctx->save_pending, ctx->save_io_buff, ctx->save_path, LDG_TRUTH_FALSE); }
+
+    if (ret == LDG_ERR_WOULD_BLOCK && ctx->save_pending.previous_size != 0) { return ret; }
+
+    return crosstalk_save_finish(ctx, ret);
+}
+
 uint32_t crosstalk_core_save_wr(crosstalk_ctx_t *ctx)
 {
-    uint64_t fmt_len = 0;
     char save_file[CROSSTALK_GAME_BOARD_FILE_CAP] = LDG_ARR_ZERO_INIT;
     char save_full[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
     uint64_t epoch_sec = 0;
     uint32_t ret = 0;
-    uint32_t ach = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
+    if (ctx->save_pending.frame != 0x0) { return LDG_ERR_BUSY; }
+
+    ctx->save_action = CROSSTALK_SAVE_MANUAL;
     if (ctx->remote_sesh != 0)
     {
         crosstalk_net_libresteam_notice_push(&ctx->libresteam_net, "guest board cannot be saved");
@@ -16514,297 +16781,50 @@ uint32_t crosstalk_core_save_wr(crosstalk_ctx_t *ctx)
 
     if (ctx->game.created_epoch_ms == 0) { ctx->game.created_epoch_ms = ldg_time_epoch_ms_get(); }
 
-    {
-        crosstalk_game_save_editor_sect_t editor_sect[CROSSTALK_SAVE_EDITOR_SECT_CAP] = LDG_ARR_ZERO_INIT;
-        uint8_t *layout_buff = 0x0;
-        uint8_t *rtl_buff = 0x0;
-        uint8_t *script_buff = 0x0;
-        uint8_t *calc_buff = 0x0;
-        uint8_t *term_buff = 0x0;
-        uint8_t *crt_buff = 0x0;
-        uint8_t *emu_buff = 0x0;
-        uint32_t layout_len = 0;
-        uint32_t rtl_len = 0;
-        uint32_t script_len = 0;
-        uint32_t calc_len = 0;
-        uint32_t term_len = 0;
-        uint32_t crt_len = 0;
-        uint32_t emu_len = 0;
-        const uint8_t *music_blob = 0x0;
-        uint32_t music_len = 0;
-        uint32_t re_len = 0;
-        uint32_t editor_sect_cunt = 0;
+    if (ctx->save_dir[0] == LDG_STR_TERM) { return crosstalk_save_request(ctx, ctx->save_path, CROSSTALK_SAVE_MANUAL); }
 
-        if (crosstalk_layout_sect_build(ctx, &layout_buff, &layout_len) == LDG_ERR_AOK && layout_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_LAYOUT;
-            editor_sect[editor_sect_cunt].blob = layout_buff;
-            editor_sect[editor_sect_cunt].blob_len = layout_len;
-            editor_sect_cunt++;
-        }
+    epoch_sec = ldg_time_epoch_ms_get() / LDG_MS_PER_SEC;
+    ret = crosstalk_game_board_file_compose(ctx->board_name, epoch_sec, save_file, sizeof(save_file));
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_path_join(ctx->save_dir, save_file, save_full, sizeof(save_full)); }
 
-        if (crosstalk_rtl_sect_build(ctx, &rtl_buff, &rtl_len) == LDG_ERR_AOK && rtl_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RTL;
-            editor_sect[editor_sect_cunt].blob = rtl_buff;
-            editor_sect[editor_sect_cunt].blob_len = rtl_len;
-            editor_sect_cunt++;
-        }
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return crosstalk_save_finish(ctx, ret); }
 
-        if (crosstalk_script_sect_build(ctx, &script_buff, &script_len) == LDG_ERR_AOK && script_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_SCRIPT;
-            editor_sect[editor_sect_cunt].blob = script_buff;
-            editor_sect[editor_sect_cunt].blob_len = script_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_calc_sect_build(ctx, &calc_buff, &calc_len) == LDG_ERR_AOK && calc_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CALC;
-            editor_sect[editor_sect_cunt].blob = calc_buff;
-            editor_sect[editor_sect_cunt].blob_len = calc_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_reng_sect_build(ctx) == LDG_ERR_AOK && ctx->reng_sect_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RENG;
-            editor_sect[editor_sect_cunt].blob = ctx->reng_sect_buff;
-            editor_sect[editor_sect_cunt].blob_len = ctx->reng_sect_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_term_sect_build(ctx, &term_buff, &term_len) == LDG_ERR_AOK && term_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_TERM;
-            editor_sect[editor_sect_cunt].blob = term_buff;
-            editor_sect[editor_sect_cunt].blob_len = term_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_crt_sect_build(ctx, &crt_buff, &crt_len) == LDG_ERR_AOK && crt_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CRT;
-            editor_sect[editor_sect_cunt].blob = crt_buff;
-            editor_sect[editor_sect_cunt].blob_len = crt_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_emu_sect_build(ctx, &emu_buff, &emu_len) == LDG_ERR_AOK && emu_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_EMU;
-            editor_sect[editor_sect_cunt].blob = emu_buff;
-            editor_sect[editor_sect_cunt].blob_len = emu_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_game_music_stat_serialize(&ctx->music, &music_blob, &music_len) == LDG_ERR_AOK && music_blob != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_MUSIC;
-            editor_sect[editor_sect_cunt].blob = music_blob;
-            editor_sect[editor_sect_cunt].blob_len = music_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_re_stat_serialize(&ctx->re_stat, ctx->re_stat_blob, (uint32_t)sizeof(ctx->re_stat_blob), &re_len) == LDG_ERR_AOK)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RE;
-            editor_sect[editor_sect_cunt].blob = ctx->re_stat_blob;
-            editor_sect[editor_sect_cunt].blob_len = re_len;
-            editor_sect_cunt++;
-        }
-
-        if (ctx->save_dir[0] != LDG_STR_TERM)
-        {
-            epoch_sec = ldg_time_epoch_ms_get() / LDG_MS_PER_SEC;
-
-            ret = crosstalk_game_board_file_compose(ctx->board_name, epoch_sec, save_file, (uint64_t)sizeof(save_file));
-            if (ret == LDG_ERR_AOK) { ret = ldg_io_path_join(ctx->save_dir, save_file, save_full, (uint64_t)sizeof(save_full)); }
-
-            if (ret == LDG_ERR_AOK) { ret = ldg_str_rbrcpy(ctx->save_path, save_full, (uint64_t)sizeof(ctx->save_path)); }
-
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save path compose failed"); }
-        }
-
-        ret = crosstalk_game_save_wr(&ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, ctx->save_path);
-        if (layout_buff != 0x0) { ldg_mem_dealloc(layout_buff); }
-
-        if (rtl_buff != 0x0) { ldg_mem_dealloc(rtl_buff); }
-
-        if (script_buff != 0x0) { ldg_mem_dealloc(script_buff); }
-
-        if (calc_buff != 0x0) { ldg_mem_dealloc(calc_buff); }
-
-        if (term_buff != 0x0) { ldg_mem_dealloc(term_buff); }
-
-        if (crt_buff != 0x0) { ldg_mem_dealloc(crt_buff); }
-
-        if (emu_buff != 0x0) { ldg_mem_dealloc(emu_buff); }
-    }
-
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
-    {
-        char alert_msg[CROSSTALK_CORE_CMDLINE_DRAWER_LINE_CAP] = LDG_ARR_ZERO_INIT;
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "save failed");
-        if (ldg_str_fmt(alert_msg, (uint64_t)sizeof(alert_msg), &fmt_len, "The board was NOT saved; err: %u32. A previous save, if one existed, is preserved as a .bkp file next to it.", ret) != LDG_ERR_AOK) { *(alert_msg) = LDG_STR_TERM; }
-
-        toast_push(ctx, alert_msg);
-    }
-    else
-    {
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "save ok");
-        ctx->st_time_ms = ldg_time_epoch_ms_get();
-        toast_push(ctx, "Saved");
-        ach = crosstalk_game_progression_achievement_unlock_req(CROSSTALK_GAME_PROGRESSION_FIRST_SAVE, CROSSTALK_APP_ID, &ctx->progression_queue);
-        if (ach != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "crosstalk: ach first_save; err: %u32", ach); }
-    }
-
-    return ret;
+    return crosstalk_save_request(ctx, save_full, CROSSTALK_SAVE_MANUAL);
 }
 
 static uint32_t crosstalk_autosave_wr(crosstalk_ctx_t *ctx)
 {
     char autosave_path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    char first_path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    const char *path = 0x0;
     uint64_t path_len = 0;
     uint64_t ext_len = sizeof(CROSSTALK_GAME_BOARD_EXT) - LDG_STR_TERM_SIZE;
-    uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     if (ctx->remote_sesh != 0) { return LDG_ERR_DENIED; }
 
-    if (ctx->game.screen != CROSSTALK_GAME_SCREEN_EDITOR || ctx->save_path[0] == LDG_STR_TERM) { return LDG_ERR_NOT_INIT; }
+    if (ctx->game.screen != CROSSTALK_GAME_SCREEN_EDITOR) { return LDG_ERR_NOT_INIT; }
 
-    path_len = strlen(ctx->save_path);
-    if (path_len > ext_len && strcmp(ctx->save_path + path_len - ext_len, CROSSTALK_GAME_BOARD_EXT) == 0) { path_len = path_len - ext_len; }
+    path = ctx->save_path;
+    if (path[0] == LDG_STR_TERM)
+    {
+        uint32_t ret = crosstalk_save_path_resolve(first_path, sizeof(first_path));
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+        path = first_path;
+    }
+
+    path_len = strlen(path);
+    if (path_len > ext_len && strcmp(path + path_len - ext_len, CROSSTALK_GAME_BOARD_EXT) == 0) { path_len = path_len - ext_len; }
 
     if (path_len + sizeof(CROSSTALK_AUTOSAVE_SUFFIX) - LDG_STR_TERM_SIZE + sizeof(CROSSTALK_GAME_BOARD_EXT) > sizeof(autosave_path)) { return LDG_ERR_STR_TRUNC; }
 
-    memcpy(autosave_path, ctx->save_path, path_len);
+    memcpy(autosave_path, path, path_len);
     memcpy(autosave_path + path_len, CROSSTALK_AUTOSAVE_SUFFIX, sizeof(CROSSTALK_AUTOSAVE_SUFFIX) - LDG_STR_TERM_SIZE);
     memcpy(autosave_path + path_len + sizeof(CROSSTALK_AUTOSAVE_SUFFIX) - LDG_STR_TERM_SIZE, CROSSTALK_GAME_BOARD_EXT, sizeof(CROSSTALK_GAME_BOARD_EXT));
 
-    {
-        crosstalk_game_save_editor_sect_t editor_sect[CROSSTALK_SAVE_EDITOR_SECT_CAP] = LDG_ARR_ZERO_INIT;
-        uint8_t *layout_buff = 0x0;
-        uint8_t *rtl_buff = 0x0;
-        uint8_t *script_buff = 0x0;
-        uint8_t *calc_buff = 0x0;
-        uint8_t *term_buff = 0x0;
-        uint8_t *crt_buff = 0x0;
-        uint8_t *emu_buff = 0x0;
-        uint32_t layout_len = 0;
-        uint32_t rtl_len = 0;
-        uint32_t script_len = 0;
-        uint32_t calc_len = 0;
-        uint32_t term_len = 0;
-        uint32_t crt_len = 0;
-        uint32_t emu_len = 0;
-        const uint8_t *music_blob = 0x0;
-        uint32_t music_len = 0;
-        uint32_t re_len = 0;
-        uint32_t editor_sect_cunt = 0;
-
-        if (crosstalk_layout_sect_build(ctx, &layout_buff, &layout_len) == LDG_ERR_AOK && layout_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_LAYOUT;
-            editor_sect[editor_sect_cunt].blob = layout_buff;
-            editor_sect[editor_sect_cunt].blob_len = layout_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_rtl_sect_build(ctx, &rtl_buff, &rtl_len) == LDG_ERR_AOK && rtl_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RTL;
-            editor_sect[editor_sect_cunt].blob = rtl_buff;
-            editor_sect[editor_sect_cunt].blob_len = rtl_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_script_sect_build(ctx, &script_buff, &script_len) == LDG_ERR_AOK && script_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_SCRIPT;
-            editor_sect[editor_sect_cunt].blob = script_buff;
-            editor_sect[editor_sect_cunt].blob_len = script_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_calc_sect_build(ctx, &calc_buff, &calc_len) == LDG_ERR_AOK && calc_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CALC;
-            editor_sect[editor_sect_cunt].blob = calc_buff;
-            editor_sect[editor_sect_cunt].blob_len = calc_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_reng_sect_build(ctx) == LDG_ERR_AOK && ctx->reng_sect_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RENG;
-            editor_sect[editor_sect_cunt].blob = ctx->reng_sect_buff;
-            editor_sect[editor_sect_cunt].blob_len = ctx->reng_sect_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_term_sect_build(ctx, &term_buff, &term_len) == LDG_ERR_AOK && term_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_TERM;
-            editor_sect[editor_sect_cunt].blob = term_buff;
-            editor_sect[editor_sect_cunt].blob_len = term_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_crt_sect_build(ctx, &crt_buff, &crt_len) == LDG_ERR_AOK && crt_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_CRT;
-            editor_sect[editor_sect_cunt].blob = crt_buff;
-            editor_sect[editor_sect_cunt].blob_len = crt_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_emu_sect_build(ctx, &emu_buff, &emu_len) == LDG_ERR_AOK && emu_buff != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_EMU;
-            editor_sect[editor_sect_cunt].blob = emu_buff;
-            editor_sect[editor_sect_cunt].blob_len = emu_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_game_music_stat_serialize(&ctx->music, &music_blob, &music_len) == LDG_ERR_AOK && music_blob != 0x0)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_MUSIC;
-            editor_sect[editor_sect_cunt].blob = music_blob;
-            editor_sect[editor_sect_cunt].blob_len = music_len;
-            editor_sect_cunt++;
-        }
-
-        if (crosstalk_re_stat_serialize(&ctx->re_stat, ctx->re_stat_blob, (uint32_t)sizeof(ctx->re_stat_blob), &re_len) == LDG_ERR_AOK)
-        {
-            editor_sect[editor_sect_cunt].name = CROSSTALK_GAME_SAVE_SECT_RE;
-            editor_sect[editor_sect_cunt].blob = ctx->re_stat_blob;
-            editor_sect[editor_sect_cunt].blob_len = re_len;
-            editor_sect_cunt++;
-        }
-
-        ret = crosstalk_game_save_wr(&ctx->game.last_state, &ctx->game.credit, ctx->game.author_steam_id, ctx->game.author_name, ctx->game.created_epoch_ms, ctx->game.bench_total, ctx->game.sim_total, editor_sect, editor_sect_cunt, autosave_path);
-        if (layout_buff != 0x0) { ldg_mem_dealloc(layout_buff); }
-
-        if (rtl_buff != 0x0) { ldg_mem_dealloc(rtl_buff); }
-
-        if (script_buff != 0x0) { ldg_mem_dealloc(script_buff); }
-
-        if (calc_buff != 0x0) { ldg_mem_dealloc(calc_buff); }
-
-        if (term_buff != 0x0) { ldg_mem_dealloc(term_buff); }
-
-        if (crt_buff != 0x0) { ldg_mem_dealloc(crt_buff); }
-
-        if (emu_buff != 0x0) { ldg_mem_dealloc(emu_buff); }
-    }
-
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: autosave; err: %u32; path: %.259s", ret, autosave_path);
-
-    return ret;
+    return crosstalk_save_request(ctx, autosave_path, CROSSTALK_SAVE_AUTOMATIC);
 }
 
 static uint32_t crosstalk_rgb_rgba_get(double col_r, double col_g, double col_b)
@@ -17754,6 +17774,22 @@ static uint32_t crosstalk_core_irq_route(crosstalk_ctx_t *ctx, const ldg_term_ke
     if (LDG_UNLIKELY(ctx == 0x0 || irq == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     ctx->idle = CROSSTALK_CORE_IDLE_RST;
+
+    if (ctx->save_pending.frame != 0x0)
+    {
+        if (irq->kind != (uint8_t)LDG_TERM_KEY_KIND_PRESS) { return LDG_ERR_AOK; }
+
+        if (irq->codepoint == (uint32_t)'y' || irq->codepoint == (uint32_t)'Y')
+        {
+            ret = crosstalk_game_save_publish(&ctx->save_pending, ctx->save_io_buff, ctx->save_path, LDG_TRUTH_TRUE);
+            if (ret == LDG_ERR_WOULD_BLOCK) { return LDG_ERR_AOK; }
+        }
+        else if (irq->key == (uint8_t)LDG_TERM_KEY_ESCAPE || irq->codepoint == (uint32_t)'n' || irq->codepoint == (uint32_t)'N') { ret = LDG_ERR_CANCELED; }
+        else { return LDG_ERR_AOK; }
+
+        ret = crosstalk_save_finish(ctx, ret);
+        return ret == LDG_ERR_CANCELED ? LDG_ERR_AOK : ret;
+    }
 
     ret = crosstalk_join_ask_key_isr(ctx, irq, &consumed);
     if (ret != LDG_ERR_AOK || consumed == LDG_TRUTH_TRUE) { return ret; }
@@ -19193,28 +19229,6 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             crosstalk_dlc_disks_attach(ctx);
         }
 
-        if (ctx->reverse_setup_pending == LDG_TRUTH_TRUE && ctx->game.ld_active == 0)
-        {
-            uint32_t proj_idx = UINT32_MAX;
-            uint32_t img_hash = 0;
-
-            ctx->reverse_setup_pending = LDG_TRUTH_FALSE;
-
-            ret = crosstalk_reng_proj_find(&ctx->reng, ctx->board_name, &proj_idx);
-            if (ret != LDG_ERR_AOK)
-            {
-                ret = crosstalk_reng_proj_add(&ctx->reng, ctx->board_name, (uint32_t)CROSSTALK_RENG_KIND_REVERSE, ctx->save_path, img_hash, &proj_idx);
-                if (ret == LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: reverse project created; name: %.63s; idx: %u32", ctx->board_name, proj_idx); }
-                else { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: reverse project create failed; name: %.63s; err: %u32", ctx->board_name, ret); }
-            }
-
-            if (ret == LDG_ERR_AOK)
-            {
-                ret = crosstalk_reng_sel_set(&ctx->reng, proj_idx);
-                if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: reverse project select failed; idx: %u32; err: %u32", proj_idx, ret); }
-            }
-        }
-
         if (ctx->eda.logic_probe.live_cunt != 0x0)
         {
             ret = crosstalk_eda_logic_stream_pump(&ctx->eda.logic_stream, &ctx->eda.logic_probe);
@@ -19426,7 +19440,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             if (ctx->game.screen == CROSSTALK_GAME_SCREEN_EDITOR)
             {
                 ret = crosstalk_core_save_wr(ctx);
-                if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "settings: save on close failed; err: %u32", ret); }
+                if (ret != LDG_ERR_AOK && ret != LDG_ERR_WOULD_BLOCK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "settings: save on close failed; err: %u32", ret); }
             }
         }
         else if (ctx->game.paused != LDG_TRUTH_FALSE) { ctx->game.paused = LDG_TRUTH_FALSE; }
@@ -19481,7 +19495,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             if (ctx->key_save == LDG_TRUTH_TRUE)
             {
                 ret = crosstalk_core_save_wr(ctx);
-                if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save key failed"); }
+                if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_WOULD_BLOCK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save key failed; err: %u32", ret); }
             }
 
             if (crosstalk_eda_ic_fpga_build_live_is(&ctx->eda.fpga_build) != LDG_TRUTH_TRUE && ctx->key_open == LDG_TRUTH_TRUE)
@@ -19838,6 +19852,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
 
                     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
                     {
+                        ctx->mp_host_pending = LDG_TRUTH_FALSE;
                         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "host board load failed");
                         toast_push(ctx, "host board load failed");
                     }
@@ -19928,7 +19943,11 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
                 if (ret == LDG_ERR_AOK) { ret = ld_begin(ctx, CROSSTALK_LD_FILE, CROSSTALK_GAME_SCREEN_EDITOR); }
             }
 
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "board open failed"); }
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+            {
+                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "board open failed; err: %u32", ret);
+                toast_push(ctx, "Project load failed");
+            }
 
             crosstalk_board_preview_drop(ctx);
         }
@@ -20030,9 +20049,8 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
 
             author_capture(ctx);
             ret = ld_begin(ctx, CROSSTALK_LD_FILE, CROSSTALK_GAME_SCREEN_EDITOR);
-            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: save opened as editor; kind: %u32; path: %.255s; err: %u32", (uint32_t)ctx->editor_kind, ctx->save_path, ret);
-
-            if (ctx->editor_kind == (uint8_t)CROSSTALK_CORE_NEWPROJECT_KIND_REVERSE) { ctx->reverse_setup_pending = LDG_TRUTH_TRUE; }
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: editor load requested; kind: %u32; path: %.255s; err: %u32", (uint32_t)ctx->editor_kind, ctx->save_path, ret);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { toast_push(ctx, "Project load failed"); }
         }
         else if (pick_action == CROSSTALK_GAME_MENU_EDITORPICK_BACK) { ctx->game.screen = CROSSTALK_GAME_SCREEN_BOARD_SEL; }
     }
@@ -20071,12 +20089,14 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
 
                 if (ret == LDG_ERR_AOK) { ret = ld_begin(ctx, CROSSTALK_LD_FILE, CROSSTALK_GAME_SCREEN_EDITOR); }
 
-                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: project adopted; kind: %u32; path: %.255s; err: %u32", (uint32_t)ctx->editor_kind, ctx->save_path, ret);
+                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: project adoption requested; kind: %u32; path: %.255s; err: %u32", (uint32_t)ctx->editor_kind, ctx->save_path, ret);
             }
 
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: project bench start failed; err: %u32", ret); }
-
-            if (ctx->editor_kind == (uint8_t)CROSSTALK_CORE_NEWPROJECT_KIND_REVERSE) { ctx->reverse_setup_pending = LDG_TRUTH_TRUE; }
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+            {
+                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: project bench start failed; err: %u32", ret);
+                toast_push(ctx, "Project load failed");
+            }
         }
         else if (np_action == CROSSTALK_GAME_MENU_NEWPROJECT_BACK) { ctx->game.screen = CROSSTALK_GAME_SCREEN_MENU; }
     }
@@ -20757,13 +20777,16 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             else if (ctx->mp_busy != LDG_TRUTH_FALSE)
             {
                 ret = crosstalk_autosave_wr(ctx);
-                if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_INIT && ret != LDG_ERR_DENIED)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "lobby exit autosave failed"); }
+                if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_WOULD_BLOCK && ret != LDG_ERR_NOT_INIT && ret != LDG_ERR_DENIED)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "lobby exit autosave failed"); }
 
-                ctx->mp_busy = LDG_TRUTH_FALSE;
-                crosstalk_net_libresteam_lobby_busy_set(&ctx->libresteam_net, LDG_TRUTH_FALSE);
-                ctx->game.paused = LDG_TRUTH_FALSE;
-                ctx->game.screen = CROSSTALK_GAME_SCREEN_MP;
-                ctx->menu_sel = (uint32_t)CROSSTALK_MENU_SEL_FIRST;
+                if (ret == LDG_ERR_DENIED || ret == LDG_ERR_NOT_INIT)
+                {
+                    ctx->mp_busy = LDG_TRUTH_FALSE;
+                    crosstalk_net_libresteam_lobby_busy_set(&ctx->libresteam_net, LDG_TRUTH_FALSE);
+                    ctx->game.paused = LDG_TRUTH_FALSE;
+                    ctx->game.screen = CROSSTALK_GAME_SCREEN_MP;
+                    ctx->menu_sel = (uint32_t)CROSSTALK_MENU_SEL_FIRST;
+                }
             }
             else if (crosstalk_quit_stale_is(ctx) == LDG_TRUTH_TRUE && ctx->quit_armed != LDG_TRUTH_TRUE)
             {
@@ -20808,9 +20831,24 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             ret = crosstalk_net_discord_auth_unlink(&ctx->discord);
 
             ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: account unlink req; err: %u32", ret);
-            ctx->game.settings.discord_link_on = LDG_TRUTH_FALSE;
-            ctx->discord_restore_req = LDG_TRUTH_FALSE;
+            if (ret == LDG_ERR_AOK)
+            {
+                ctx->game.settings.discord_link_on = LDG_TRUTH_FALSE;
+                ctx->discord_restore_req = LDG_TRUTH_TRUE;
+                ctx->discord_auth_req = LDG_TRUTH_FALSE;
+                ctx->discord_relink_req = LDG_TRUTH_FALSE;
+                toast_push(ctx, "Discord account unlinked");
+            }
+            else { toast_push(ctx, ret == LDG_ERR_BUSY ? "Discord token update in progress" : "Discord unlink failed"); }
         }
+    }
+
+    if (render != 0x0 && (ctx->settings_open || ctx->game.screen != CROSSTALK_GAME_SCREEN_EDITOR) && screen_rect.row_cunt >= CROSSTALK_STATUSLINE_ROWS && ctx->toast_text[0] != LDG_STR_TERM && ldg_time_epoch_ms_get() < ctx->toast_until_ms)
+    {
+        const char *line[] = { ctx->toast_text };
+
+        ret = crosstalk_statusline_draw(render, screen_rect.row_cunt - CROSSTALK_STATUSLINE_ROWS, screen_rect.col_cunt, line, sizeof(line) / sizeof(line[0]), LDG_TRUTH_FALSE);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { LDG_ERRLOG_WARN("menu statusline draw failed"); }
     }
 
     if (crosstalk_eda_ic_fpga_build_live_is(&ctx->eda.fpga_build) == LDG_TRUTH_TRUE || ctx->persist_pending == LDG_TRUTH_TRUE || ctx->re_diff_pending != 0 || crosstalk_re_cc_live_is(&ctx->re.cc) == LDG_TRUTH_TRUE)
@@ -20872,6 +20910,18 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         ret = crosstalk_term_ask_draw(ctx, render, &screen_rect);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "remote: term access draw failed; err: %u32", ret); }
 
+        if (ctx->save_pending.frame != 0x0)
+        {
+            char sizes[CROSSTALK_CORE_JOIN_ASK_LINE_CAP] = LDG_ARR_ZERO_INIT;
+            const char *line[] = { sizes, "Y: Save anyway    N / Esc: Abort save" };
+            uint64_t len = 0;
+
+            ret = ldg_str_fmt(sizes, sizeof(sizes), &len, "Previous: %u64 bytes   Pending: %u32 bytes", ctx->save_pending.previous_size, ctx->save_pending.len);
+            if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_window_modal_draw(render, &screen_rect, "Save size below half", line, sizeof(line) / sizeof(line[0])); }
+
+            if (ret != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: modal draw failed"); }
+        }
+
         ret = ldg_term_sesh_wr(ctx->sesh);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term sesh write failed"); }
 
@@ -20881,7 +20931,13 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
     if (ctx->game.ld_active != 0 && ctx->game.ld_finalized == 0 && ctx->ld_frames >= (uint8_t)CROSSTALK_CORE_LD_FRAME_MIN && LDG_LD_ACQUIRE(ctx->game.ld.done) != 0)
     {
         ret = ld_finalize(ctx);
-        if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "ld: finalize failed; err: %u32", ret); }
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+        {
+            if (ctx->game.ld.tgt == CROSSTALK_GAME_SCREEN_MP) { ctx->mp_host_pending = LDG_TRUTH_FALSE; }
+
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "ld: finalize failed; err: %u32", ret);
+            toast_push(ctx, "Project load failed");
+        }
     }
 
     conf_sync(ctx);
@@ -21017,6 +21073,8 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
     if (crosstalk_eda_io_pty_shutdown(&ctx->eda.pty) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "pty shutdown failed"); }
 
     if (ctx->eda.pty_pool != 0x0 && LDG_UNLIKELY(ldg_mem_pool_destroy(&ctx->eda.pty_pool) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "pty pool destroy failed"); }
+
+    if (ctx->save_pending.frame != 0x0 && ldg_mem_dealloc(ctx->save_pending.frame) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: pending frame release failed"); }
 
     if (ctx->eda.term_pool != 0x0 && LDG_UNLIKELY(ldg_mem_pool_destroy(&ctx->eda.term_pool) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "term pool destroy failed"); }
 

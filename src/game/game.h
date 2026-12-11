@@ -87,10 +87,11 @@ typedef struct crosstalk_game_ld
     uint32_t err;
     crosstalk_game_ld_kind_t kind;
     crosstalk_game_screen_t tgt;
+    crosstalk_game_screen_t orig;
     uint8_t settings_present;
     uint8_t state_present;
     uint8_t preloaded;
-    uint8_t pudding[5];
+    uint8_t pudding[1];
 } crosstalk_game_ld_t;
 
 #define CROSSTALK_GAME_AUTHOR_NAME_CAP 64

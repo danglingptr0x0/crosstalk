@@ -418,22 +418,49 @@ static uint32_t crosstalk_game_chat_msgs_draw(const crosstalk_game_chat_conv_t *
     return LDG_ERR_AOK;
 }
 
-static uint32_t crosstalk_game_chat_input_draw(const crosstalk_game_chat_ctx_t *ctx, ldg_term_render_t *render, uint32_t row)
+static uint32_t crosstalk_game_chat_input_draw(const crosstalk_game_chat_ctx_t *ctx, ldg_term_render_t *render, uint32_t col_cunt, uint32_t *row)
 {
-    ldg_term_render_color_t cursor = LDG_STRUCT_ZERO_INIT;
+    ldg_term_render_color_t fg = LDG_STRUCT_ZERO_INIT;
+    ldg_term_render_color_t pane = LDG_STRUCT_ZERO_INIT;
     uint64_t len = 0;
+    uint32_t col = CROSSTALK_GAME_CHAT_ORIG_COL;
+    uint32_t pos = 0;
     uint32_t ret = 0;
 
-    ret = crosstalk_ui_cell_rgba_put(render, (uint32_t)CROSSTALK_GAME_CHAT_ORIG_COL, row, CROSSTALK_GAME_CHAT_INPUT_MARK, (uint64_t)CROSSTALK_GAME_CHAT_LINE_CAP, (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA, 0x0);
-    if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_cell_rgba_put(render, (uint32_t)CROSSTALK_GAME_CHAT_INPUT_MARK_W, row, ctx->draft, (uint64_t)sizeof(ctx->draft), (uint32_t)CROSSTALK_UI_THEME_TEXT_RGBA, 0x0); }
+    ret = ldg_str_len_get(ctx->draft, (uint64_t)sizeof(ctx->draft), &len);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_cell_color_get((uint32_t)CROSSTALK_UI_THEME_TEXT_RGBA, &fg); }
 
-    if (ret == LDG_ERR_AOK) { ret = ldg_str_len_get(ctx->draft, (uint64_t)sizeof(ctx->draft), &len); }
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_cell_color_get((uint32_t)CROSSTALK_UI_CELL_PANE_RGBA, &pane); }
 
-    if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_cell_color_get((uint32_t)CROSSTALK_UI_THEME_TEXT_RGBA, &cursor); }
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    if (ret != LDG_ERR_AOK) { return ret; }
+    if (col_cunt > (uint32_t)CROSSTALK_GAME_CHAT_INPUT_MARK_W)
+    {
+        ret = crosstalk_ui_cell_rgba_put(render, col, *row, CROSSTALK_GAME_CHAT_INPUT_MARK, sizeof(CROSSTALK_GAME_CHAT_INPUT_MARK), (uint32_t)CROSSTALK_UI_THEME_DIM_RGBA, 0x0);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    return crosstalk_ui_cell_span_fill(render, (uint32_t)CROSSTALK_GAME_CHAT_INPUT_MARK_W + (uint32_t)len, row, (uint32_t)CROSSTALK_GAME_CHAT_CURSOR_W, &cursor, &cursor);
+        col = (uint32_t)CROSSTALK_GAME_CHAT_INPUT_MARK_W;
+    }
+
+    while (pos < (uint32_t)len)
+    {
+        uint32_t span = (uint32_t)len - pos;
+
+        if (span > col_cunt - col) { span = col_cunt - col; }
+
+        ret = ldg_term_render_text_draw(render, col, *row, ctx->draft + pos, (uint64_t)span, &fg, &pane);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+        pos += span;
+        col += span;
+        if (col == col_cunt)
+        {
+            col = CROSSTALK_GAME_CHAT_ORIG_COL;
+            (*row)++;
+        }
+    }
+
+    return crosstalk_ui_cell_span_fill(render, col, *row, (uint32_t)CROSSTALK_GAME_CHAT_CURSOR_W, &fg, &fg);
 }
 
 static uint32_t chat_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *render, uint32_t col_cunt, uint32_t row_cunt)
@@ -475,7 +502,7 @@ static uint32_t chat_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *ren
     }
     else { ret = crosstalk_game_chat_msgs_draw(conv, render, col_cunt, &row); }
 
-    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_chat_input_draw(ctx, render, row); }
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_chat_input_draw(ctx, render, col_cunt, &row); }
 
     ctx->win.content_row_cunt = row + CROSSTALK_GAME_CHAT_STEP;
 

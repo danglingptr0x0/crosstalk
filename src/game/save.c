@@ -11,6 +11,7 @@
 #include <dangling/mem/alloc.h>
 #include <dangling/io/file.h>
 #include <dangling/io/path.h>
+#include <dangling/sys/uuid.h>
 #include <dangling/time/time.h>
 #include <dangling/proto/emiemi.h>
 
@@ -22,7 +23,9 @@
 #define GAME_SAVE_PROJ_NAME_CAP 64
 #define GAME_SAVE_COMPANY_CAP 64
 #define GAME_SAVE_BKP_SUFFIX ".bkp"
-#define GAME_SAVE_BKP_CHUNK 4096
+#define GAME_SAVE_SHRINK_RATIO 2U
+#define GAME_SAVE_LOCK_NAME ".crosstalk-save.lock"
+#define GAME_SAVE_STAGE_FMT "%s.%s.tmp"
 #define GAME_SAVE_SIZE_PROBE 0
 #define GAME_SAVE_MAGIC_LEN 4
 #define GAME_SAVE_DIFFICULTY_NONE 0
@@ -181,67 +184,171 @@ static uint32_t save_proj_name_get(const char *path, char *out, uint64_t cap)
     return ret;
 }
 
-static uint32_t bkp_wr(const char *path)
+static uint32_t save_file_close(ldg_io_file_t *file, uint32_t status)
 {
+    uint32_t ret = ldg_io_file_close(file);
+
+    return status == LDG_ERR_AOK ? ret : status;
+}
+
+static uint32_t save_stage(const char *path, const uint8_t *frame, ldg_io_file_t *src, uint64_t len, uint8_t *block, char *stage)
+{
+    uint8_t uuid[LDG_UUID_BYTE_SIZE] = LDG_ARR_ZERO_INIT;
+    char ident[LDG_UUID_STR_SIZE] = LDG_ARR_ZERO_INIT;
+    ldg_io_info_t info = LDG_STRUCT_ZERO_INIT;
+    ldg_io_file_t *file = 0x0;
+    uint8_t *verify = block + CROSSTALK_GAME_SAVE_BLOCK_BYTES;
     uint64_t fmt_len = 0;
-    ldg_io_file_t *src = 0x0;
-    ldg_io_file_t *dst = 0x0;
-    ldg_byte_t chunk[GAME_SAVE_BKP_CHUNK] = LDG_ARR_ZERO_INIT;
-    char bkp_path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
-    uint64_t bytes_rd = 0;
-    uint64_t bytes_wr = 0;
-    int32_t written = 0;
-    uint32_t ret = 0;
+    uint64_t at = 0;
+    uint64_t span = 0;
+    uint64_t done = 0;
+    uint32_t ret = ldg_sys_uuid_gen(uuid);
 
-    if (LDG_UNLIKELY(path == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    if (ret == LDG_ERR_AOK) { ret = ldg_sys_uuid_to_str(uuid, ident, sizeof(ident)); }
 
-    if (ldg_io_path_exists_is(path) != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
+    if (ret == LDG_ERR_AOK) { ret = ldg_str_fmt(stage, LDG_IO_PATH_MAX, &fmt_len, GAME_SAVE_STAGE_FMT, path, ident); }
 
-    if (LDG_UNLIKELY(strlen(path) + sizeof(GAME_SAVE_BKP_SUFFIX) > sizeof(bkp_path))) { return LDG_ERR_STR_TRUNC; }
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_open(stage, LDG_IO_DIRECT | LDG_IO_RD_WR | LDG_IO_CREATE | LDG_IO_EXCLUSIVE, GAME_SAVE_FILE_MODE, &file); }
 
-    written = ldg_str_fmt(bkp_path, (uint64_t)sizeof(bkp_path), &fmt_len, "%.*s" GAME_SAVE_BKP_SUFFIX, (int32_t)(sizeof(bkp_path) - sizeof(GAME_SAVE_BKP_SUFFIX)), path) == LDG_ERR_AOK ? (int32_t)fmt_len : -1;
-    if (LDG_UNLIKELY(written <= 0)) { return LDG_ERR_STR_FMT; }
-
-    ret = ldg_io_file_open(path, LDG_IO_RD_ONLY, GAME_SAVE_FILE_MODE, &src);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-    ret = ldg_io_file_open(bkp_path, LDG_IO_WR_ONLY | LDG_IO_CREATE | LDG_IO_TRUNCATE, GAME_SAVE_FILE_MODE, &dst);
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+    for (at = 0; at < len && ret == LDG_ERR_AOK; at += CROSSTALK_GAME_SAVE_BLOCK_BYTES)
     {
-        if (ldg_io_file_close(src) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save: bkp source close failed"); }
+        span = len - at;
+        if (span > CROSSTALK_GAME_SAVE_BLOCK_BYTES) { span = CROSSTALK_GAME_SAVE_BLOCK_BYTES; }
 
-        return ret;
+        if (src != 0x0)
+        {
+            ret = ldg_io_file_rd(src, block, CROSSTALK_GAME_SAVE_BLOCK_BYTES, &done);
+            if (ret == LDG_ERR_AOK && done != span) { ret = LDG_ERR_IO_RD; }
+        }
+        else { memcpy(block, frame + at, span); }
+
+        if (ret != LDG_ERR_AOK) { break; }
+
+        memset(block + span, 0, CROSSTALK_GAME_SAVE_BLOCK_BYTES - span);
+        ret = ldg_io_file_wr(file, block, CROSSTALK_GAME_SAVE_BLOCK_BYTES, &done);
+        if (ret == LDG_ERR_AOK && done != CROSSTALK_GAME_SAVE_BLOCK_BYTES) { ret = LDG_ERR_IO_WR; }
     }
 
-    while (LDG_TRUTH_TRUE)
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_truncate(file, len); }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_commit(file); }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_info_get(file, &info); }
+
+    if (ret == LDG_ERR_AOK && info.size != len) { ret = LDG_ERR_IO_WR; }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_seek(file, 0, LDG_IO_SEEK_START); }
+
+    if (ret == LDG_ERR_AOK && src != 0x0) { ret = ldg_io_file_seek(src, 0, LDG_IO_SEEK_START); }
+
+    for (at = 0; at < len && ret == LDG_ERR_AOK; at += CROSSTALK_GAME_SAVE_BLOCK_BYTES)
     {
-        bytes_rd = 0;
-        ret = ldg_io_file_rd(src, chunk, sizeof(chunk), &bytes_rd);
-        if (ret == LDG_ERR_EOF || (ret == LDG_ERR_AOK && bytes_rd == 0))
+        span = len - at;
+        if (span > CROSSTALK_GAME_SAVE_BLOCK_BYTES) { span = CROSSTALK_GAME_SAVE_BLOCK_BYTES; }
+
+        ret = ldg_io_file_rd(file, verify, CROSSTALK_GAME_SAVE_BLOCK_BYTES, &done);
+        if (ret == LDG_ERR_AOK && done != span) { ret = LDG_ERR_IO_RD; }
+
+        if (ret == LDG_ERR_AOK && src != 0x0)
         {
-            ret = LDG_ERR_AOK;
-            break;
+            ret = ldg_io_file_rd(src, block, CROSSTALK_GAME_SAVE_BLOCK_BYTES, &done);
+            if (ret == LDG_ERR_AOK && done != span) { ret = LDG_ERR_IO_RD; }
         }
 
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { break; }
+        if (ret == LDG_ERR_AOK && memcmp(verify, src != 0x0 ? block : frame + at, span) != 0) { ret = LDG_ERR_IO_FMT; }
+    }
 
-        bytes_wr = 0;
-        ret = ldg_io_file_wr(dst, chunk, bytes_rd, &bytes_wr);
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { break; }
+    ret = save_file_close(file, ret);
+    if (ret != LDG_ERR_AOK && ldg_io_path_destroy(stage) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: temporary file cleanup failed"); }
 
-        if (LDG_UNLIKELY(bytes_wr != bytes_rd))
+    return ret;
+}
+
+static uint32_t save_bkp(const char *path, uint8_t *block)
+{
+    ldg_io_file_t *src = 0x0;
+    ldg_io_info_t info = LDG_STRUCT_ZERO_INIT;
+    char bkp[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    char stage[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    uint64_t len = 0;
+    uint8_t staged = LDG_TRUTH_FALSE;
+    uint32_t ret = ldg_io_file_open(path, LDG_IO_RD_ONLY | LDG_IO_DIRECT, GAME_SAVE_FILE_MODE, &src);
+
+    if (ret == LDG_ERR_IO_NOT_FOUND) { return LDG_ERR_AOK; }
+
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+    ret = ldg_io_file_info_get(src, &info);
+    if (ret == LDG_ERR_AOK && !info.is_file) { ret = LDG_ERR_IO_FMT; }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_str_fmt(bkp, sizeof(bkp), &len, "%s" GAME_SAVE_BKP_SUFFIX, path); }
+
+    if (ret == LDG_ERR_AOK)
+    {
+        ret = save_stage(bkp, 0x0, src, info.size, block, stage);
+        if (ret == LDG_ERR_AOK) { staged = LDG_TRUTH_TRUE; }
+    }
+
+    ret = save_file_close(src, ret);
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_path_rename(stage, bkp); }
+
+    if (ret != LDG_ERR_AOK && staged && ldg_io_path_destroy(stage) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: temporary backup cleanup failed"); }
+
+    return ret;
+}
+
+uint32_t crosstalk_game_save_publish(crosstalk_game_save_pending_t *pending, uint8_t *io_buff, const char *previous, uint8_t allow)
+{
+    char dir[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    char lock_path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    char stage[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
+    ldg_io_file_t *lock = 0x0;
+    uint8_t *block = 0x0;
+    uint8_t staged = LDG_TRUTH_FALSE;
+    uint32_t ret = 0;
+
+    if (LDG_UNLIKELY(pending == 0x0 || pending->frame == 0x0 || io_buff == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    block = (uint8_t *)(((uintptr_t)io_buff + CROSSTALK_GAME_SAVE_BLOCK_BYTES - 1U) & ~(uintptr_t)(CROSSTALK_GAME_SAVE_BLOCK_BYTES - 1U));
+    ret = ldg_io_path_parent_get(pending->path, dir, sizeof(dir));
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_path_join(dir, GAME_SAVE_LOCK_NAME, lock_path, sizeof(lock_path)); }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_open(lock_path, LDG_IO_DIRECT | LDG_IO_RD_WR | LDG_IO_CREATE, GAME_SAVE_FILE_MODE, &lock); }
+
+    if (ret != LDG_ERR_AOK) { return ret; }
+
+    ret = ldg_io_file_lock(lock);
+    if (ret == LDG_ERR_AOK && previous != 0x0)
+    {
+        ldg_io_info_t info = LDG_STRUCT_ZERO_INIT;
+
+        ret = ldg_io_path_info_get(pending->path, &info);
+        if (ret == LDG_ERR_IO_NOT_FOUND && previous[0] != LDG_STR_TERM) { ret = ldg_io_path_info_get(previous, &info); }
+
+        if (ret == LDG_ERR_IO_NOT_FOUND) { ret = LDG_ERR_AOK; }
+
+        if (ret == LDG_ERR_AOK && (uint64_t)pending->len * GAME_SAVE_SHRINK_RATIO < info.size && (!allow || info.size != pending->previous_size))
         {
-            ret = LDG_ERR_IO_WR;
-            break;
+            pending->previous_size = info.size;
+            ret = LDG_ERR_WOULD_BLOCK;
         }
     }
 
-    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_commit(dst); }
+    if (ret == LDG_ERR_AOK)
+    {
+        ret = save_stage(pending->path, pending->frame, 0x0, pending->len, block, stage);
+        if (ret == LDG_ERR_AOK) { staged = LDG_TRUTH_TRUE; }
+    }
 
-    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_close(dst); }
-    else if (ldg_io_file_close(dst) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save: bkp target close failed"); }
+    if (ret == LDG_ERR_AOK) { ret = save_bkp(pending->path, block); }
 
-    if (ldg_io_file_close(src) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "save: bkp source close failed"); }
+    if (ret == LDG_ERR_AOK) { ret = ldg_io_path_rename(stage, pending->path); }
+
+    if (ret != LDG_ERR_AOK && staged && ldg_io_path_destroy(stage) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: temporary file cleanup failed"); }
+
+    if (ldg_io_file_close(lock) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: lock close failed"); }
 
     return ret;
 }
@@ -259,14 +366,15 @@ static void save_sects_free(game_save_sect_t *sects, uint32_t sect_cunt)
     }
 }
 
-static uint32_t save_sects_commit(game_save_sect_t *sects, uint32_t sect_cunt, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, const char *path)
+static uint32_t save_sects_encode(game_save_sect_t *sects, uint32_t sect_cunt, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, const char *path, crosstalk_game_save_pending_t *pending)
 {
     uint64_t fmt_len = 0;
     game_save_hdr_t hdr = LDG_STRUCT_ZERO_INIT;
     ldg_byte_t *payload = 0x0;
     ldg_byte_t *frame = 0x0;
-    ldg_io_file_t *file = 0x0;
-    uint64_t bytes_wr = 0;
+    const uint8_t *decoded = 0x0;
+    uint32_t decoded_len = 0;
+    uint64_t total = 0;
     uint32_t payload_len = 0;
     uint32_t idx = 0;
     ldg_dword_t frame_len = 0;
@@ -275,7 +383,7 @@ static uint32_t save_sects_commit(game_save_sect_t *sects, uint32_t sect_cunt, u
 
     if (LDG_UNLIKELY(sects == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    if (LDG_UNLIKELY(path == 0x0))
+    if (LDG_UNLIKELY(path == 0x0 || pending == 0x0))
     {
         save_sects_free(sects, sect_cunt);
         return LDG_ERR_FUNC_ARG_NULL;
@@ -295,6 +403,14 @@ static uint32_t save_sects_commit(game_save_sect_t *sects, uint32_t sect_cunt, u
     hdr.author_steam_id = author_steam_id;
     hdr.created_epoch_ms = created_epoch_ms;
     hdr.work_ms_total = bench_ms_total;
+    total = sizeof(hdr) + sect_cunt * sizeof(game_save_sect_desc_t);
+    for (idx = 0; idx < sect_cunt; idx++) { total += sects[idx].len; }
+    if (LDG_UNLIKELY(total > LDG_EMIEMI_MAX_PAYLOAD))
+    {
+        save_sects_free(sects, sect_cunt);
+        return LDG_ERR_RANGE;
+    }
+
     hdr.sect_table_off = (uint32_t)sizeof(hdr);
     for (idx = 0; idx < sect_cunt; idx++) { hdr.sect_table_off = hdr.sect_table_off + sects[idx].len; }
 
@@ -337,35 +453,39 @@ static uint32_t save_sects_commit(game_save_sect_t *sects, uint32_t sect_cunt, u
         payload = 0x0;
     }
 
-    if (ret == LDG_ERR_AOK)
+    if (ret == LDG_ERR_AOK) { ret = ldg_emiemi_decode(frame, frame_len, &decoded, &decoded_len, &checksum); }
+
+    if (ret == LDG_ERR_AOK) { ret = save_hdr_parse(decoded, decoded_len, &hdr); }
+
+    total = sizeof(hdr);
+    for (idx = 0; ret == LDG_ERR_AOK && idx < hdr.sect_cunt; idx++)
     {
-        ret = bkp_wr(path);
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "save bkp copy failed; refusing overwrite"); }
+        game_save_sect_desc_t desc = LDG_STRUCT_ZERO_INIT;
+        memcpy(&desc, decoded + hdr.sect_table_off + idx * sizeof(desc), sizeof(desc));
+        if (desc.off != total || (uint64_t)desc.off + desc.len > hdr.sect_table_off) { ret = LDG_ERR_IO_FMT; }
+
+        total += desc.len;
+    }
+    if (ret == LDG_ERR_AOK && total != hdr.sect_table_off) { ret = LDG_ERR_IO_FMT; }
+
+    if (ret == LDG_ERR_AOK) { ret = ldg_str_rbrcpy(pending->path, path, sizeof(pending->path)); }
+
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
+    {
+        if (frame != 0x0 && ldg_mem_dealloc(frame) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: frame release failed"); }
+
+        return ret;
     }
 
-    if (ret == LDG_ERR_AOK) { ret = ldg_io_file_open(path, LDG_IO_WR_ONLY | LDG_IO_CREATE | LDG_IO_TRUNCATE, GAME_SAVE_FILE_MODE, &file); }
-
-    if (ret == LDG_ERR_AOK && file != 0x0)
-    {
-        ret = ldg_io_file_wr(file, frame, (uint64_t)frame_len, &bytes_wr);
-        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_commit(file); }
-
-        if (ret == LDG_ERR_AOK) { ret = ldg_io_file_close(file); }
-        else { ldg_io_file_close(file); }
-    }
-
-    if (frame != 0x0) { ldg_mem_dealloc(frame); }
-
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
-
-    if (LDG_UNLIKELY(bytes_wr != (uint64_t)frame_len)) { return LDG_ERR_IO_WR; }
-
+    pending->frame = frame;
+    pending->len = frame_len;
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path)
+uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path, uint8_t *io_buff)
 {
     game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
+    crosstalk_game_save_pending_t pending = LDG_STRUCT_ZERO_INIT;
     ldg_byte_t *settings_buff = 0x0;
     uint32_t settings_len = 0;
     uint32_t sect_cunt = 0;
@@ -388,17 +508,22 @@ uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, 
         return ret;
     }
 
-    return save_sects_commit(sects, sect_cunt, GAME_SAVE_CONF_STEAM_ID_NONE, 0x0, GAME_SAVE_CONF_CREATED_NONE, GAME_SAVE_CONF_WORK_MS_NONE, path);
+    ret = save_sects_encode(sects, sect_cunt, GAME_SAVE_CONF_STEAM_ID_NONE, 0x0, GAME_SAVE_CONF_CREATED_NONE, GAME_SAVE_CONF_WORK_MS_NONE, path, &pending);
+    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_save_publish(&pending, io_buff, 0x0, LDG_TRUTH_TRUE); }
+
+    if (pending.frame != 0x0 && ldg_mem_dealloc(pending.frame) != LDG_ERR_AOK) { LDG_ERRLOG_WARN("save: settings frame release failed"); }
+
+    return ret;
 }
 
-uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path)
+uint32_t crosstalk_game_save_prepare(const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path, crosstalk_game_save_pending_t *pending)
 {
     game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
     uint32_t sect_cunt = 0;
     uint32_t idx = 0;
     uint32_t ret = 0;
 
-    if (LDG_UNLIKELY(path == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    if (LDG_UNLIKELY(path == 0x0 || pending == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     {
         game_save_bench_stats_t bench = LDG_STRUCT_ZERO_INIT;
@@ -445,6 +570,8 @@ uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const 
         if (ret != LDG_ERR_AOK && credit_buff != 0x0) { ldg_mem_dealloc(credit_buff); }
     }
 
+    if (ret == LDG_ERR_AOK && editor_sect_cunt != 0 && editor_sects == 0x0) { ret = LDG_ERR_FUNC_ARG_NULL; }
+
     if (ret == LDG_ERR_AOK && editor_sects != 0x0)
     {
         for (idx = 0; idx < editor_sect_cunt; idx++)
@@ -453,10 +580,14 @@ uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const 
             ldg_byte_t *editor_buff = 0x0;
             uint32_t editor_len = 0;
 
-            if (editor_sects[idx].blob == 0x0 || editor_sects[idx].blob_len == 0) { continue; }
+            if (editor_sects[idx].blob_len == 0) { continue; }
+
+            if (LDG_UNLIKELY(editor_sects[idx].blob == 0x0 || editor_sects[idx].name == 0x0)) { ret = LDG_ERR_FUNC_ARG_NULL; break; }
 
             stats.work_ms = editor_sects[idx].work_ms;
             stats.last_active_epoch_ms = ldg_time_epoch_ms_get();
+            if (LDG_UNLIKELY(editor_sects[idx].blob_len > LDG_EMIEMI_MAX_PAYLOAD - sizeof(stats))) { ret = LDG_ERR_RANGE; break; }
+
             editor_len = (uint32_t)sizeof(stats) + editor_sects[idx].blob_len;
             ret = ldg_mem_alloc((uint64_t)editor_len, (void **)&editor_buff);
             if (ret == LDG_ERR_AOK)
@@ -481,7 +612,7 @@ uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const 
         return ret;
     }
 
-    return save_sects_commit(sects, sect_cunt, author_steam_id, author_name, created_epoch_ms, bench_ms_total, path);
+    return save_sects_encode(sects, sect_cunt, author_steam_id, author_name, created_epoch_ms, bench_ms_total, path, pending);
 }
 
 static uint32_t save_payload_sect_rd(const ldg_byte_t *payload, ldg_dword_t payload_len, crosstalk_game_settings_t *out_settings, uint8_t *out_settings_present, crosstalk_game_last_state_t *out_state, uint8_t *out_state_present, crosstalk_game_credit_ctx_t *out_credit, uint64_t *out_author_steam_id, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, uint64_t *out_ld_ms_total, uint64_t *out_sim_ms_total)

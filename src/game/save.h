@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include <dangling/io/path.h>
+
 #include "game/settings.h"
 #include "game/credit.h"
 
@@ -28,11 +30,24 @@ typedef struct crosstalk_game_save_editor_sect
     uint8_t pudding[4];
 } crosstalk_game_save_editor_sect_t;
 
-uint32_t crosstalk_game_save_wr(const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path);
+#define CROSSTALK_GAME_SAVE_BLOCK_BYTES 4096U
+#define CROSSTALK_GAME_SAVE_IO_BYTES (CROSSTALK_GAME_SAVE_BLOCK_BYTES * 3U)
+
+typedef struct crosstalk_game_save_pending
+{
+    char path[LDG_IO_PATH_MAX];
+    uint64_t previous_size;
+    uint8_t *frame;
+    uint32_t len;
+    uint8_t pudding[4];
+} crosstalk_game_save_pending_t;
+
+uint32_t crosstalk_game_save_publish(crosstalk_game_save_pending_t *pending, uint8_t *io_buff, const char *previous, uint8_t allow);
+uint32_t crosstalk_game_save_prepare(const crosstalk_game_last_state_t *state, const crosstalk_game_credit_ctx_t *credit, uint64_t author_steam_id, const char *author_name, uint64_t created_epoch_ms, uint64_t bench_ms_total, uint64_t sim_ms_total, const crosstalk_game_save_editor_sect_t *editor_sects, uint32_t editor_sect_cunt, const char *path, crosstalk_game_save_pending_t *pending);
 uint32_t crosstalk_game_save_editor_sect_rd(const char *path, const char *name, uint8_t *buff, uint32_t cap, uint32_t *out_len);
 uint32_t crosstalk_game_save_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_settings_present, crosstalk_game_last_state_t *out_state, uint8_t *out_state_present, crosstalk_game_credit_ctx_t *out_credit, uint64_t *out_author_steam_id, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, uint64_t *out_ld_ms_total, uint64_t *out_sim_ms_total);
 uint32_t crosstalk_game_save_meta_rd(const char *path, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, char *out_editors, uint32_t editors_cap);
-uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path);
+uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path, uint8_t *io_buff);
 uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_present);
 
 #endif

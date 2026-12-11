@@ -355,6 +355,8 @@ static void crosstalk_net_discord_tok_update_cb(Discord_ClientResult *res, void 
 
     if (!ctx) { return; }
 
+    ctx->tok_pending = LDG_TRUTH_FALSE;
+
     if (!CROSSTALK_NET_DISCORD_SDK_OK(res))
     {
         ctx->auth = CROSSTALK_NET_DISCORD_AUTH_NONE;
@@ -375,6 +377,7 @@ static void crosstalk_net_discord_tok_cb(Discord_ClientResult *res, Discord_Stri
 
     if (!CROSSTALK_NET_DISCORD_SDK_OK(res))
     {
+        ctx->tok_pending = LDG_TRUTH_FALSE;
         ctx->auth = CROSSTALK_NET_DISCORD_AUTH_NONE;
         ctx->state = CROSSTALK_NET_DISCORD_STATE_FAIL;
 
@@ -414,6 +417,8 @@ static void crosstalk_net_discord_tok_expired_cb(void *user_data)
 
     if (!ctx) { return; }
 
+    if (ctx->tok_pending == LDG_TRUTH_TRUE) { return; }
+
     if (ctx->refresh_tok[0] == '\0')
     {
         ctx->auth = CROSSTALK_NET_DISCORD_AUTH_NONE;
@@ -423,6 +428,7 @@ static void crosstalk_net_discord_tok_expired_cb(void *user_data)
     }
 
     crosstalk_net_discord_str_make(ctx->refresh_tok, &refresh);
+    ctx->tok_pending = LDG_TRUTH_TRUE;
     Discord_Client_RefreshToken(crosstalk_net_discord_client_get(ctx), ctx->app_id, refresh, (Discord_Client_TokenExchangeCallback)(uintptr_t)crosstalk_net_discord_tok_cb, crosstalk_net_discord_user_data_free_cb, ctx);
 }
 
@@ -466,6 +472,7 @@ static void crosstalk_net_discord_authorize_cb(Discord_ClientResult *res, Discor
 
     crosstalk_net_discord_str_make(ctx->verifier_str, &verifier);
 
+    ctx->tok_pending = LDG_TRUTH_TRUE;
     Discord_Client_GetToken(crosstalk_net_discord_client_get(ctx), ctx->app_id, code, verifier, redirect_uri, (Discord_Client_TokenExchangeCallback)(uintptr_t)crosstalk_net_discord_tok_cb, crosstalk_net_discord_user_data_free_cb, ctx);
 }
 
@@ -1708,6 +1715,7 @@ uint32_t crosstalk_net_discord_auth_restore(crosstalk_net_discord_ctx_t *ctx)
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: restoring session from stored refresh token");
 
     crosstalk_net_discord_str_make(ctx->refresh_tok, &refresh);
+    ctx->tok_pending = LDG_TRUTH_TRUE;
     Discord_Client_RefreshToken(crosstalk_net_discord_client_get(ctx), ctx->app_id, refresh, (Discord_Client_TokenExchangeCallback)(uintptr_t)crosstalk_net_discord_tok_cb, crosstalk_net_discord_user_data_free_cb, ctx);
 
     return LDG_ERR_AOK;
@@ -1751,19 +1759,26 @@ uint32_t crosstalk_net_discord_auth_link_local(crosstalk_net_discord_ctx_t *ctx)
 
 uint32_t crosstalk_net_discord_auth_unlink(crosstalk_net_discord_ctx_t *ctx)
 {
+    char probe[LDG_STR_TERM_SIZE] = LDG_ARR_ZERO_INIT;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(!ctx)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     if (LDG_UNLIKELY(ctx->client_live == LDG_TRUTH_FALSE)) { return LDG_ERR_NOT_INIT; }
 
+    if (LDG_UNLIKELY(ctx->tok_pending == LDG_TRUTH_TRUE)) { return LDG_ERR_BUSY; }
+
     if (LDG_UNLIKELY(ctx->auth != CROSSTALK_NET_DISCORD_AUTH_LINKED)) { return LDG_ERR_INVALID; }
 
     ret = ldg_sys_secret_set(CROSSTALK_NET_DISCORD_SECRET_APP, CROSSTALK_NET_DISCORD_SECRET_KEY, "");
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: stored token cleared; err: %u32", ret);
+    if (ret == LDG_ERR_UNSUPPORTED && ldg_sys_secret_get(CROSSTALK_NET_DISCORD_SECRET_APP, CROSSTALK_NET_DISCORD_SECRET_KEY, probe, sizeof(probe)) == LDG_ERR_UNSUPPORTED) { ret = LDG_ERR_AOK; }
 
-    ldg_mem_secure_zero(ctx->refresh_tok, sizeof(ctx->refresh_tok));
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
+    ret = ldg_mem_secure_zero(ctx->refresh_tok, sizeof(ctx->refresh_tok));
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
+
+    Discord_Client_Disconnect(crosstalk_net_discord_client_get(ctx));
     ctx->auth = CROSSTALK_NET_DISCORD_AUTH_NONE;
     ctx->state = CROSSTALK_NET_DISCORD_STATE_OFF;
     ctx->user_name[0] = LDG_STR_TERM;
