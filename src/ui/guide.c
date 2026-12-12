@@ -27,6 +27,7 @@
 #define GUIDE_BACK_LABEL "Backward"
 #define GUIDE_SHOW_LABEL "Highlight"
 #define GUIDE_NEXT_LABEL "Forward"
+#define GUIDE_FINISH_LABEL "Finish"
 #define GUIDE_IDLE_TEXT "no guide running; guide <name> to start"
 #define GUIDE_STEP_FMT "%u32 of %u32"
 #define GUIDE_STEP_TEXT_CAP 32
@@ -155,7 +156,8 @@ static uint8_t guide_step_done_is(crosstalk_ui_guide_ctx_t *ctx)
 static uint32_t guide_btns_draw(crosstalk_ui_guide_ctx_t *ctx, ldg_term_render_t *render, uint32_t row, uint32_t col_cunt)
 {
     const crosstalk_ui_guide_step_t *step = &ctx->live->step[ctx->step_idx];
-    uint32_t next_w = (uint32_t)strlen(GUIDE_NEXT_LABEL);
+    const char *next = ctx->step_idx + (uint32_t)GUIDE_STEP == ctx->live->step_cunt ? GUIDE_FINISH_LABEL : GUIDE_NEXT_LABEL;
+    uint32_t next_w = (uint32_t)strlen(next);
     uint32_t show_w = (uint32_t)strlen(GUIDE_SHOW_LABEL);
     uint32_t ret = LDG_ERR_AOK;
 
@@ -163,7 +165,7 @@ static uint32_t guide_btns_draw(crosstalk_ui_guide_ctx_t *ctx, ldg_term_render_t
 
     if (ret == LDG_ERR_AOK && step->tgt_id != (uint64_t)UINT64_MAX && col_cunt > show_w) { ret = crosstalk_ui_cell_rgba_put(render, (col_cunt - show_w) / (uint32_t)GUIDE_CENTER_DIV, row, GUIDE_SHOW_LABEL, (uint64_t)GUIDE_STEP_TEXT_CAP, (uint32_t)CROSSTALK_UI_THEME_STATUS_RGBA, 0x0); }
 
-    if (ret == LDG_ERR_AOK && ctx->step_idx + (uint32_t)GUIDE_STEP < ctx->live->step_cunt && guide_step_done_is(ctx) == LDG_TRUTH_TRUE && col_cunt > next_w) { ret = crosstalk_ui_cell_rgba_put(render, col_cunt - next_w, row, GUIDE_NEXT_LABEL, (uint64_t)GUIDE_STEP_TEXT_CAP, (uint32_t)CROSSTALK_UI_THEME_STATUS_RGBA, 0x0); }
+    if (ret == LDG_ERR_AOK && guide_step_done_is(ctx) == LDG_TRUTH_TRUE && col_cunt > next_w) { ret = crosstalk_ui_cell_rgba_put(render, col_cunt - next_w, row, next, (uint64_t)GUIDE_STEP_TEXT_CAP, (uint32_t)CROSSTALK_UI_THEME_STATUS_RGBA, 0x0); }
 
     return ret;
 }
@@ -300,13 +302,14 @@ uint32_t crosstalk_ui_guide_shutdown(crosstalk_ui_guide_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_ui_guide_bind(crosstalk_ui_guide_ctx_t *ctx, crosstalk_ui_window_ctx_t *nav, crosstalk_ui_guide_tgt_open_cb_t tgt_open_cb, crosstalk_ui_guide_done_cb_t done_cb, void *tgt_user)
+uint32_t crosstalk_ui_guide_bind(crosstalk_ui_guide_ctx_t *ctx, crosstalk_ui_window_ctx_t *nav, crosstalk_ui_guide_tgt_open_cb_t tgt_open_cb, crosstalk_ui_guide_done_cb_t done_cb, crosstalk_ui_guide_complete_cb_t complete_cb, void *tgt_user)
 {
     if (LDG_UNLIKELY(ctx == 0x0 || nav == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     ctx->nav = nav;
     ctx->tgt_open_cb = tgt_open_cb;
     ctx->done_cb = done_cb;
+    ctx->complete_cb = complete_cb;
     ctx->tgt_user = tgt_user;
 
     return LDG_ERR_AOK;
@@ -458,9 +461,9 @@ uint32_t crosstalk_ui_guide_next(crosstalk_ui_guide_ctx_t *ctx)
 
     if (ctx->live == 0x0) { return LDG_ERR_NOT_INIT; }
 
-    if (ctx->step_idx + (uint32_t)GUIDE_STEP >= ctx->live->step_cunt) { return LDG_ERR_AOK; }
-
     if (guide_step_done_is(ctx) != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
+
+    if (ctx->step_idx + (uint32_t)GUIDE_STEP == ctx->live->step_cunt) { return crosstalk_ui_guide_close(ctx); }
 
     return crosstalk_ui_guide_step_set(ctx, ctx->step_idx + (uint32_t)GUIDE_STEP);
 }
@@ -518,6 +521,8 @@ uint32_t crosstalk_ui_guide_show(crosstalk_ui_guide_ctx_t *ctx)
 uint32_t crosstalk_ui_guide_close(crosstalk_ui_guide_ctx_t *ctx)
 {
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    if (ctx->live != 0x0 && ctx->complete_cb != 0x0 && ctx->step_idx + (uint32_t)GUIDE_STEP == ctx->live->step_cunt && guide_step_done_is(ctx) == LDG_TRUTH_TRUE) { ctx->complete_cb(ctx->tgt_user, ctx->live->name); }
 
     ctx->live = 0x0;
     ctx->step_idx = (uint32_t)UINT32_MAX;

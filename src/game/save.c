@@ -31,6 +31,7 @@
 #define GAME_SAVE_DIFFICULTY_NONE 0
 #define GAME_SAVE_SECT_MAX 16
 #define GAME_SAVE_SECT_NAME_CAP 8
+#define GAME_SAVE_SECT_ONBOARD "ONBOARD"
 #define GAME_SAVE_SECT_SETTINGS "SETTINGS"
 #define GAME_SAVE_SECT_LASTSTAT "LASTSTAT"
 #define GAME_SAVE_SECT_CREDIT "CREDIT"
@@ -79,7 +80,8 @@ typedef struct game_save_sect
     const char *name;
     ldg_byte_t *buff;
     uint32_t len;
-    uint8_t pudding[4];
+    uint8_t borrowed;
+    uint8_t pudding[3];
 } game_save_sect_t;
 
 static uint32_t save_hdr_parse(const ldg_byte_t *payload, ldg_dword_t payload_len, game_save_hdr_t *hdr)
@@ -359,7 +361,7 @@ static void save_sects_free(game_save_sect_t *sects, uint32_t sect_cunt)
 
     for (idx = 0; idx < sect_cunt; idx++)
     {
-        if (sects[idx].buff == 0x0) { continue; }
+        if (sects[idx].buff == 0x0 || sects[idx].borrowed) { continue; }
 
         ldg_mem_dealloc(sects[idx].buff);
         sects[idx].buff = 0x0;
@@ -482,7 +484,7 @@ static uint32_t save_sects_encode(game_save_sect_t *sects, uint32_t sect_cunt, u
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path, uint8_t *io_buff)
+uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, uint8_t onboard, const char *path, uint8_t *io_buff)
 {
     game_save_sect_t sects[GAME_SAVE_SECT_MAX] = LDG_ARR_ZERO_INIT;
     crosstalk_game_save_pending_t pending = LDG_STRUCT_ZERO_INIT;
@@ -501,6 +503,12 @@ uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, 
 
     ret = crosstalk_game_settings_serialize(settings, settings_buff, settings_len, &settings_len);
     if (ret == LDG_ERR_AOK) { ret = save_sect_add(sects, &sect_cunt, GAME_SAVE_SECT_SETTINGS, settings_buff, settings_len); }
+
+    if (ret == LDG_ERR_AOK && onboard != 0)
+    {
+        sects[sect_cunt].borrowed = LDG_TRUTH_TRUE;
+        ret = save_sect_add(sects, &sect_cunt, GAME_SAVE_SECT_ONBOARD, &onboard, (uint32_t)sizeof(onboard));
+    }
 
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
@@ -998,7 +1006,7 @@ uint32_t crosstalk_game_save_rd(const char *path, crosstalk_game_settings_t *out
     return ret;
 }
 
-uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_present)
+uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_present, uint8_t *out_onboard)
 {
     ldg_io_info_t st = LDG_STRUCT_ZERO_INIT;
     ldg_io_file_t *file = 0x0;
@@ -1013,6 +1021,7 @@ uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settin
     if (LDG_UNLIKELY(path == 0x0 || out_settings == 0x0 || out_present == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     *out_present = 0;
+    if (out_onboard != 0x0) { *out_onboard = 0; }
 
     ret = ldg_io_path_info_get(path, &st);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
@@ -1063,6 +1072,19 @@ uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settin
         {
             ldg_mem_dealloc(frame);
             return ret;
+        }
+
+        if (out_onboard != 0x0)
+        {
+            ret = save_sect_find(payload, payload_len, GAME_SAVE_SECT_ONBOARD, &data, &len);
+            if (ret == LDG_ERR_AOK) { if (LDG_UNLIKELY(len != sizeof(*out_onboard))) { ret = LDG_ERR_IO_FMT; }
+                else { *out_onboard = *data; } }
+
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND))
+            {
+                ldg_mem_dealloc(frame);
+                return ret;
+            }
         }
 
         ret = save_sect_find(payload, payload_len, GAME_SAVE_SECT_SETTINGS, &data, &len);

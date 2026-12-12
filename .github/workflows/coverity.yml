@@ -12,33 +12,18 @@ env:
   TC_REPO: danglingptr0x0/llvm-project-dangcsa_dangxa
   LRS_LINUX: /opt/libresteam-linux
   COV_PROJECT: danglingptr0x0/crosstalk
-  DISCORD_TAG: discordsdk
-  DISCORD_ZIP: DiscordSocialSdk-1.10.18247.zip
-  DISCORD_DIR: DiscordSocialSdk-1.10.18247
-  DISCORD_SHA512: f5269886f10855f445ce0bfc9a315013725955a1210684d33fe244823b482479a17766518280453accbd873e2097f836ddb7d742ee2245162f1729513d1a0dc3
 jobs:
   scan:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
       - name: packages
-        run: pacman -Syu --noconfirm --needed cmake ninja nasm pkgconf curl jq git github-cli pipewire unzip alsa-lib libpulse libx11
+        run: pacman -Syu --noconfirm --needed cmake ninja nasm pkgconf curl jq git github-cli pipewire alsa-lib libpulse libx11
       - name: checkout crosstalk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: crosstalk
           persist-credentials: false
-      - name: discord sdk
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$DISCORD_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$DISCORD_ZIP" --dir "$RUNNER_TEMP"
-          sdk_actual="$(sha512sum "$RUNNER_TEMP/$DISCORD_ZIP")"
-          test "${sdk_actual%% *}" = "$DISCORD_SHA512"
-          mkdir -p "crosstalk/$DISCORD_DIR"
-          unzip -q "$RUNNER_TEMP/$DISCORD_ZIP" -d "crosstalk/$DISCORD_DIR"
-          if [ ! -d "crosstalk/$DISCORD_DIR/discord_social_sdk" ]; then mv "crosstalk/$DISCORD_DIR"/*/discord_social_sdk "crosstalk/$DISCORD_DIR/"; fi
-          test -d "crosstalk/$DISCORD_DIR/discord_social_sdk/include"
       - name: toolchain
         env:
           GH_TOKEN: ${{ github.token }}

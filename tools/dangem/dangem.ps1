@@ -1,21 +1,15 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-$script:GH_REPO = 'danglingptr0x0/crosstalk'
 $script:CC_REPO = 'danglingptr0x0/llvm-project-dangcsa_dangxa'
 $script:LDG_REPO = 'danglingptr0x0/libdangling'
 $script:LRS_REPO = 'danglingptr0x0/libresteam'
 $script:GH_API = 'https://api.github.com/repos'
-$script:GH_DL = 'https://github.com'
 $script:CC_SFX = '-linux-amd64.tar.xz'
 $script:DEP_SFX = '-windows-amd64.tar.xz'
-$script:DISCORD_TAG = 'discordsdk'
-$script:DISCORD_DIR = 'DiscordSocialSdk-1.10.18247'
-$script:DISCORD_ZIP = "$($script:DISCORD_DIR).zip"
-$script:DISCORD_SHA512 = 'f5269886f10855f445ce0bfc9a315013725955a1210684d33fe244823b482479a17766518280453accbd873e2097f836ddb7d742ee2245162f1729513d1a0dc3'
 $script:WSL_DISTRO = 'archlinux'
 $script:WSL_UNC = '\\wsl.localhost\archlinux'
-$script:WSL_PKGS = @('mingw-w64-gcc', 'curl', 'tar', 'xz', 'unzip', 'rsync')
+$script:WSL_PKGS = @('mingw-w64-gcc', 'curl', 'tar', 'xz', 'rsync')
 $script:WSL_TREE = '/opt/crosstalk-win'
 $script:WSL_PREFIX = '/opt/x86_64-w64-mingw32'
 $script:WSL_DL = "$($script:WSL_TREE)/.dl"
@@ -678,9 +672,16 @@ function core_deps_ck
 
     if (-not (sys_tool_has 'wsl.exe')) { return }
 
-    foreach ($path in "$($script:WSL_PREFIX)/lib/libdangling.dll.a", "$($script:WSL_PREFIX)/lib/libresteam.dll.a", $script:WSL_CC, "$($script:WSL_TREE)/$($script:DISCORD_DIR)/discord_social_sdk/include")
+    $required = @(
+        $script:WSL_CC
+        "$($script:WSL_PREFIX)/include/dangling/core/err.h"
+        "$($script:WSL_PREFIX)/lib/libdangling.dll.a"
+        "$($script:WSL_PREFIX)/include/libresteam/backend/backend.h"
+        "$($script:WSL_PREFIX)/lib/libresteam.dll.a"
+    )
+    foreach ($path in $required)
     {
-        if (-not (Test-Path -LiteralPath (wsl_unc_get $path))) { return }
+        if (-not (Test-Path -LiteralPath (wsl_unc_get $path) -PathType Leaf)) { return }
     }
 
     $script:DEPS_OK = 1
@@ -1086,7 +1087,6 @@ function core_deps_fetch
     $cc_url = gh_asset_url_get $script:CC_REPO $script:CC_SFX
     $ldg_url = gh_asset_url_get $script:LDG_REPO $script:DEP_SFX
     $lrs_url = gh_asset_url_get $script:LRS_REPO $script:DEP_SFX
-    $sdk = "$($script:WSL_TREE)/$($script:DISCORD_DIR)"
 
     if (-not $cc_url -or -not $ldg_url -or -not $lrs_url) { return $false }
 
@@ -1095,24 +1095,18 @@ function core_deps_fetch
     if (-not (wsl_run @('pacman-key', '--populate', 'archlinux'))) { return $false }
     if (-not (wsl_run (@('pacman', '-Syu', '--noconfirm', '--needed') + $script:WSL_PKGS))) { return $false }
 
-    if (-not (wsl_run @('rm', '-rf', $script:WSL_DL, "$($script:WSL_TREE)/cc", $sdk))) { return $false }
-    if (-not (wsl_run @('mkdir', '-p', $script:WSL_DL, "$($script:WSL_TREE)/cc", $script:WSL_PREFIX, $sdk))) { return $false }
+    if (-not (wsl_run @('rm', '-rf', $script:WSL_DL, "$($script:WSL_TREE)/cc"))) { return $false }
+    if (-not (wsl_run @('mkdir', '-p', $script:WSL_DL, "$($script:WSL_TREE)/cc", $script:WSL_PREFIX))) { return $false }
 
-    [Console]::Out.WriteLine('dangem: downloading the toolchain, LDG, LibreSteam and the Discord SDK')
+    [Console]::Out.WriteLine('dangem: downloading the toolchain, LDG and LibreSteam')
     if (-not (wsl_run @('curl', '-fL', '-#', '--retry', '3', '-o', "$($script:WSL_DL)/cc.tar.xz", $cc_url))) { return $false }
     if (-not (wsl_run @('curl', '-fL', '-#', '--retry', '3', '-o', "$($script:WSL_DL)/ldg.tar.xz", $ldg_url))) { return $false }
     if (-not (wsl_run @('curl', '-fL', '-#', '--retry', '3', '-o', "$($script:WSL_DL)/lrs.tar.xz", $lrs_url))) { return $false }
-    if (-not (wsl_run @('curl', '-fL', '-#', '--retry', '3', '-o', "$($script:WSL_DL)/$($script:DISCORD_ZIP)", "$($script:GH_DL)/$($script:GH_REPO)/releases/download/$($script:DISCORD_TAG)/$($script:DISCORD_ZIP)"))) { return $false }
-
-    [Console]::Out.WriteLine('dangem: checking the Discord SDK')
-    if (-not (wsl_sh_run 'printf "%s *%s\n" "$1" "$2" | sha512sum -c -' @($script:DISCORD_SHA512, "$($script:WSL_DL)/$($script:DISCORD_ZIP)"))) { return $false }
 
     [Console]::Out.WriteLine('dangem: unpacking')
     if (-not (wsl_run @('tar', '-xJf', "$($script:WSL_DL)/cc.tar.xz", '-C', "$($script:WSL_TREE)/cc"))) { return $false }
     if (-not (wsl_run @('tar', '-xJf', "$($script:WSL_DL)/ldg.tar.xz", '-C', $script:WSL_PREFIX))) { return $false }
     if (-not (wsl_run @('tar', '-xJf', "$($script:WSL_DL)/lrs.tar.xz", '-C', $script:WSL_PREFIX))) { return $false }
-    if (-not (wsl_run @('unzip', '-q', "$($script:WSL_DL)/$($script:DISCORD_ZIP)", '-d', $sdk))) { return $false }
-    if (-not (wsl_sh_run 'test -d "$1/discord_social_sdk" || mv "$1"/*/discord_social_sdk "$1/"' @($sdk))) { return $false }
 
     [Console]::Out.WriteLine('dangem: copying the runtime libraries next to the game')
     if (-not (wsl_sh_run 'cp "$1/bin/libdangling.dll" "$1/bin/libresteam.dll" "$2/"' @($script:WSL_PREFIX, $script:WSL_ROOT))) { return $false }

@@ -13,9 +13,6 @@ ASSET_SFX="-linux-amd64.tar.xz"
 SYS_PREFIX="/usr/local"
 SYS_LIB="$SYS_PREFIX/lib"
 LD_AS_NEEDED="-Wl,--as-needed"
-DISCORD_TAG="discordsdk"
-DISCORD_DIR="DiscordSocialSdk-1.10.18247"
-DISCORD_ZIP="$DISCORD_DIR.zip"
 ROOT="$HOME/.local/share/crosstalk"
 SELF="${BASH_SOURCE[0]:-}"
 if [[ -f "$SELF" && -d "$(dirname -- "$SELF")/src" ]]; then
@@ -47,7 +44,7 @@ LAUNCH_CONFIRM_TEXT="The latest source is newer than the compiled binaries. Laun
 DEPS_CONFIRM_TEXT="The dependencies are already in place. Obtain them again (press again)?"
 DEPS_MISSING_TEXT="LDG or LibreSteam is missing; press O to obtain them first"
 NOT_BUILT_TEXT="Crosstalk is not compiled yet; build it under dev opts"
-TOOL_LIST=(curl tar xz gzip unzip cmake make nasm pkg-config)
+TOOL_LIST=(curl tar xz gzip cmake make nasm pkg-config)
 MOD_LIST=(libcurl libpipewire-0.3 alsa libpulse x11)
 LAUNCH_ARM_SPAN=3000
 FRAME_WAIT=0.016
@@ -1342,8 +1339,7 @@ core_deps_obtain()
 
     lrs_tag="$ASSET_TAG"
 
-    if ! core_asset_fetch "$DISCORD_ZIP" "$GH_DL/$GH_REPO/releases/download/$DISCORD_TAG/$DISCORD_ZIP" ||
-        ! core_asset_fetch "llvm$ASSET_SFX" "$cc_url" ||
+    if ! core_asset_fetch "llvm$ASSET_SFX" "$cc_url" ||
         ! core_asset_fetch ldg.tar.gz "$GH_DL/$LDG_REPO/archive/refs/tags/$ldg_tag.tar.gz" ||
         ! core_asset_fetch libresteam.tar.gz "$GH_DL/$LRS_REPO/archive/refs/tags/$lrs_tag.tar.gz"; then
         NOTICE="download failed; $FETCH_NAME"
@@ -1354,17 +1350,13 @@ core_deps_obtain()
     NOTICE="unpacking"
     core_frame_draw
 
-    rm -rf "$CC_DIR/linux" "$BUILD_DIR" "$ROOT/$DISCORD_DIR"
+    rm -rf "$CC_DIR/linux" "$BUILD_DIR"
 
-    if ! sys_cmd_run unzip -q "$DL_DIR/$DISCORD_ZIP" -d "$ROOT/$DISCORD_DIR" || ! sys_cmd_run tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
+    if ! sys_cmd_run tar -xJf "$DL_DIR/llvm$ASSET_SFX" -C "$CC_DIR"; then
         NOTICE="unpacking failed"
         logging_line_wr ERR "dangem: $NOTICE"
         return 0
     fi
-
-    if [[ ! -d "$ROOT/$DISCORD_DIR/discord_social_sdk" ]]; then sys_cmd_run mv "$ROOT/$DISCORD_DIR"/*/discord_social_sdk "$ROOT/$DISCORD_DIR/"; fi
-
-    sys_cmd_run cp "$ROOT/$DISCORD_DIR/discord_social_sdk/lib/release/libdiscord_partner_sdk.so" "$ROOT/$DISCORD_DIR/discord_social_sdk/lib/release/"*.kef "$ROOT/"
 
     if ! build_cc_find; then
         NOTICE="compiler not found after unpacking; path: $CC"

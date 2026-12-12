@@ -35,22 +35,6 @@ message(STATUS "git sha: ${CROSSTALK_GIT_SHA}")
 
 set(CROSSTALK_LIBRESTEAM_PREFIX "" CACHE PATH "LibreSteam install prefix holding include/ and lib/")
 
-set(DISCORD_SDK_REV "1.10.18247")
-set(DISCORD_SDK "${CMAKE_CURRENT_SOURCE_DIR}/DiscordSocialSdk-${DISCORD_SDK_REV}/discord_social_sdk")
-set(DISCORD_INC "${DISCORD_SDK}/include")
-set(DISCORD_LIB "${DISCORD_SDK}/lib/release")
-set(DISCORD_BIN "${DISCORD_SDK}/bin/release")
-if(NOT EXISTS "${DISCORD_INC}")
-    message(FATAL_ERROR "Discord's absolutely proprietary SDK isn't in cwd, but it's required for the time being for the social features. Please obtain version 1.10.18247 from the Discord dev portal at: https://discord.com/developers/applications/<appid>/social-sdk/downloads")
-endif()
-set(DISCORD_KRISP_MODELS
-    krisp-bvc-o-pro-v3.kef
-    krisp-nc-o-lite-v1.kef
-    krisp-nc-o-med-v7.kef
-    krisp-nc-o-nb-v2.kef
-    krisp-vad-o-v2.kef
-)
-
 set(CROSSTALK_SRC_ALL
     src/core/crosstalk.c
     src/core/cmdline.c
@@ -165,7 +149,6 @@ set(CROSSTALK_SRC_ALL
     src/net/devreg/devreg.c
     src/net/devreg/hid.c
     src/net/devreg/serial.c
-    src/net/discord.c
     src/net/inventory/inventory.c
     src/net/presence.c
     src/net/libresteam.c
@@ -215,7 +198,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_include_directories(crosstalk SYSTEM PRIVATE
         ${CROSSTALK_DANGLING_INC}
         ${CROSSTALK_LIBRESTEAM_INC}
-        ${DISCORD_INC}
     )
     target_compile_options(crosstalk PRIVATE -Werror=incompatible-pointer-types)
     target_link_libraries(crosstalk PRIVATE
@@ -228,7 +210,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
         -Wl,--end-group
         setupapi
         runtimeobject
-        "${DISCORD_LIB}/discord_partner_sdk.lib"
         winhttp
         ole32
         oleaut32
@@ -268,13 +249,11 @@ else()
 
     target_include_directories(crosstalk SYSTEM PRIVATE
         ${CROSSTALK_LIBRESTEAM_INC}
-        ${DISCORD_INC}
     )
     target_link_options(crosstalk PRIVATE -rdynamic)
     target_link_libraries(crosstalk PRIVATE
         ${CROSSTALK_LIBRESTEAM_LIB}
         ${CROSSTALK_DANGLING_LIB}
-        "${DISCORD_LIB}/libdiscord_partner_sdk.so"
         pthread
         m
     )
@@ -331,15 +310,6 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_custom_command(TARGET crosstalk POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DISCORD_BIN}/discord_partner_sdk.dll"
-            "$<TARGET_FILE_DIR:crosstalk>/discord_partner_sdk.dll"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DISCORD_BIN}/discord_krisp.dll"
-            "$<TARGET_FILE_DIR:crosstalk>/discord_krisp.dll"
-        COMMENT "Staging discord_partner_sdk.dll and discord_krisp.dll next to binary"
-    )
-    add_custom_command(TARGET crosstalk POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CROSSTALK_LIBRESTEAM_DLL}"
             "$<TARGET_FILE_DIR:crosstalk>/libresteam.dll"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -347,31 +317,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
             "$<TARGET_FILE_DIR:crosstalk>/libdangling.dll"
         COMMENT "Staging libresteam.dll and libdangling.dll next to binary"
     )
-    set(DISCORD_MODEL_DIR "${DISCORD_BIN}")
 else()
-    add_custom_command(TARGET crosstalk POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DISCORD_LIB}/libdiscord_partner_sdk.so"
-            "$<TARGET_FILE_DIR:crosstalk>/libdiscord_partner_sdk.so"
-        COMMENT "Staging libdiscord_partner_sdk.so next to binary"
-    )
     add_custom_command(TARGET crosstalk POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CROSSTALK_LIBRESTEAM_RT}"
             "$<TARGET_FILE_DIR:crosstalk>/libresteam.so"
         COMMENT "Staging libresteam.so next to binary"
     )
-    set(DISCORD_MODEL_DIR "${DISCORD_LIB}")
 endif()
-
-foreach(DISCORD_MODEL IN LISTS DISCORD_KRISP_MODELS)
-    add_custom_command(TARGET crosstalk POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${DISCORD_MODEL_DIR}/${DISCORD_MODEL}"
-            "$<TARGET_FILE_DIR:crosstalk>/${DISCORD_MODEL}"
-        COMMENT "Staging ${DISCORD_MODEL} next to binary"
-    )
-endforeach()
 
 set(CROSSTALK_EMU_SRC
     src/emu/main.c
@@ -397,6 +350,18 @@ else()
 endif()
 
 set_target_properties(emu PROPERTIES OUTPUT_NAME "dangcsaemu")
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/DANGCSA/emu/dangemu.bin")
+    add_custom_target(emu_plugin
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:emu>/res/DANGCSA/emu"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/res/DANGCSA/emu/dangemu.bin"
+            "$<TARGET_FILE_DIR:emu>/res/DANGCSA/emu/dangemu.bin"
+        VERBATIM
+    )
+    add_dependencies(crosstalk emu_plugin)
+    add_dependencies(emu emu_plugin)
+endif()
 
 target_include_directories(emu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 

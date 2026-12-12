@@ -12,12 +12,11 @@
 
 #define CROSSTALK_GAME_HUB_TITLE "Friends"
 #define CROSSTALK_GAME_HUB_STEAM_HD "Steam"
-#define CROSSTALK_GAME_HUB_DISCORD_HD "Discord"
 #define CROSSTALK_GAME_HUB_DM_TEXT "Msg"
 #define CROSSTALK_GAME_HUB_INVITE_TEXT "Invite"
 #define CROSSTALK_GAME_HUB_JOIN_TEXT "Join"
 #define CROSSTALK_GAME_HUB_EMPTY_TEXT "nobody yet"
-#define CROSSTALK_GAME_HUB_ROW_FMT "%c%u32 %-24.24s %.7s%.31s"
+#define CROSSTALK_GAME_HUB_ROW_FMT "S%u32 %-24.24s %.7s%.31s"
 #define CROSSTALK_GAME_HUB_XOXO_TAG "[XOXO] "
 #define CROSSTALK_GAME_HUB_XOXO_SEQ "xoxo"
 #define CROSSTALK_GAME_HUB_XOXO_SEQ_LEN 4
@@ -26,13 +25,9 @@
 #define CROSSTALK_GAME_HUB_LINE_CAP 160
 #define CROSSTALK_GAME_HUB_ROW_STEP 1
 #define CROSSTALK_GAME_HUB_ORIG_COL 0
-#define CROSSTALK_GAME_HUB_SECTION_GAP 1
 #define CROSSTALK_GAME_HUB_KEY_RHS_ACTION 'i'
 #define CROSSTALK_GAME_HUB_KEY_STEAM 's'
 #define CROSSTALK_GAME_HUB_KEY_STEAM_SHIFTED 'S'
-#define CROSSTALK_GAME_HUB_KEY_DISCORD 'd'
-#define CROSSTALK_GAME_HUB_KEY_DISCORD_SHIFTED 'D'
-#define CROSSTALK_GAME_HUB_VIS_CAP (CROSSTALK_GAME_HUB_COL_CAP * CROSSTALK_GAME_HUB_SRC_CUNT)
 
 uint32_t crosstalk_game_hub_init(crosstalk_game_hub_ctx_t *ctx)
 {
@@ -112,14 +107,12 @@ uint32_t crosstalk_game_hub_rows_sort(crosstalk_game_hub_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_hub_row_add(crosstalk_game_hub_ctx_t *ctx, uint64_t user_id, const char *name, const char *status, uint8_t src, uint8_t reach, uint64_t lobby_id, uint8_t xoxo)
+uint32_t crosstalk_game_hub_row_add(crosstalk_game_hub_ctx_t *ctx, uint64_t user_id, const char *name, const char *status, uint8_t reach, uint64_t lobby_id, uint8_t xoxo)
 {
     crosstalk_game_hub_row_t *slot = 0x0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0 || name == 0x0 || status == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    if (LDG_UNLIKELY(src >= (uint8_t)CROSSTALK_GAME_HUB_SRC_CUNT)) { return LDG_ERR_FUNC_ARG_INVALID; }
 
     if (LDG_UNLIKELY(reach >= (uint8_t)CROSSTALK_GAME_HUB_REACH_CUNT)) { return LDG_ERR_FUNC_ARG_INVALID; }
 
@@ -128,7 +121,6 @@ uint32_t crosstalk_game_hub_row_add(crosstalk_game_hub_ctx_t *ctx, uint64_t user
     slot = &ctx->row[ctx->row_cunt];
     slot->user_id = user_id;
     slot->lobby_id = lobby_id;
-    slot->src = src;
     slot->reach = reach;
     slot->xoxo = xoxo == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 
@@ -161,64 +153,35 @@ uint32_t crosstalk_game_hub_reach_col_get(uint8_t reach)
     return CROSSTALK_GAME_HUB_COL_ONLINE;
 }
 
-static uint32_t crosstalk_game_hub_vis_get(const crosstalk_game_hub_ctx_t *ctx, uint32_t *out_idx)
+static uint32_t crosstalk_game_hub_vis_cunt_get(const crosstalk_game_hub_ctx_t *ctx)
 {
-    uint32_t cunt = 0;
-
-    for (uint32_t src = 0; src < (uint32_t)CROSSTALK_GAME_HUB_SRC_CUNT; src++)
-    {
-        uint8_t want = src == 0 ? (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM : (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD;
-        uint32_t shown = 0;
-
-        for (uint32_t idx = 0; idx < ctx->row_cunt && shown < (uint32_t)CROSSTALK_GAME_HUB_COL_CAP; idx++)
-        {
-            if (ctx->row[idx].src != want) { continue; }
-
-            out_idx[cunt] = idx;
-            cunt++;
-            shown++;
-        }
-    }
-
-    return cunt;
+    return ctx->row_cunt < (uint32_t)CROSSTALK_GAME_HUB_COL_CAP ? ctx->row_cunt : (uint32_t)CROSSTALK_GAME_HUB_COL_CAP;
 }
 
-static uint32_t crosstalk_game_hub_sel_pos_get(const crosstalk_game_hub_ctx_t *ctx, const uint32_t *vis, uint32_t vis_cunt)
+static uint32_t crosstalk_game_hub_sel_pos_get(const crosstalk_game_hub_ctx_t *ctx, uint32_t vis_cunt)
 {
     if (ctx->sel_on != LDG_TRUTH_TRUE) { return UINT32_MAX; }
 
-    for (uint32_t at = 0; at < vis_cunt; at++) { if (ctx->row[vis[at]].user_id == ctx->sel_user_id && ctx->row[vis[at]].src == ctx->sel_src) { return at; } }
+    for (uint32_t at = 0; at < vis_cunt; at++) { if (ctx->row[at].user_id == ctx->sel_user_id) { return at; } }
 
     return UINT32_MAX;
 }
 
 uint32_t crosstalk_game_hub_extent_get(const crosstalk_game_hub_ctx_t *ctx, uint32_t *out_row_cunt)
 {
-    uint32_t rows = 0;
+    uint32_t shown = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0 || out_row_cunt == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    *out_row_cunt = 0;
+    shown = crosstalk_game_hub_vis_cunt_get(ctx);
+    if (shown == 0) { shown = CROSSTALK_GAME_HUB_ROW_STEP; }
 
-    for (uint32_t src = 0; src < (uint32_t)CROSSTALK_GAME_HUB_SRC_CUNT; src++)
-    {
-        uint32_t shown = 0;
-
-        for (uint32_t idx = 0; idx < ctx->row_cunt && shown < (uint32_t)CROSSTALK_GAME_HUB_COL_CAP; idx++) { if (ctx->row[idx].src == (uint8_t)src) { shown++; } }
-
-        if (shown == 0) { shown = CROSSTALK_GAME_HUB_ROW_STEP; }
-
-        rows = rows + CROSSTALK_GAME_HUB_ROW_STEP + shown;
-    }
-
-    *out_row_cunt = rows + CROSSTALK_GAME_HUB_SECTION_GAP;
-
+    *out_row_cunt = CROSSTALK_GAME_HUB_ROW_STEP + shown;
     return LDG_ERR_AOK;
 }
 
 static uint32_t crosstalk_game_hub_row_draw(const crosstalk_game_hub_row_t *row_data, ldg_term_render_t *render, uint32_t row, uint32_t col_cunt, uint8_t sel_is, uint32_t pick)
 {
-    char tag = row_data->src == (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM ? CROSSTALK_GAME_HUB_KEY_STEAM_SHIFTED : CROSSTALK_GAME_HUB_KEY_DISCORD_SHIFTED;
     char line[CROSSTALK_GAME_HUB_LINE_CAP] = LDG_ARR_ZERO_INIT;
     char act[CROSSTALK_GAME_HUB_LINE_CAP] = LDG_ARR_ZERO_INIT;
     uint32_t bg = sel_is == LDG_TRUTH_TRUE ? (uint32_t)CROSSTALK_UI_THEME_SEL_BG_RGBA : (uint32_t)CROSSTALK_UI_CELL_PANE_RGBA;
@@ -228,7 +191,7 @@ static uint32_t crosstalk_game_hub_row_draw(const crosstalk_game_hub_row_t *row_
     uint64_t len = 0;
     uint32_t ret = 0;
 
-    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &len, CROSSTALK_GAME_HUB_ROW_FMT, tag, pick, row_data->name, row_data->xoxo == LDG_TRUTH_TRUE ? CROSSTALK_GAME_HUB_XOXO_TAG : "", row_data->status) != LDG_ERR_AOK) { line[0] = LDG_STR_TERM; }
+    if (ldg_str_fmt(line, (uint64_t)sizeof(line), &len, CROSSTALK_GAME_HUB_ROW_FMT, pick, row_data->name, row_data->xoxo == LDG_TRUTH_TRUE ? CROSSTALK_GAME_HUB_XOXO_TAG : "", row_data->status) != LDG_ERR_AOK) { line[0] = LDG_STR_TERM; }
 
     ret = crosstalk_ui_cell_color_get(crosstalk_game_hub_reach_col_get(row_data->reach), &fg_col);
     if (ret == LDG_ERR_AOK) { ret = crosstalk_ui_cell_color_get(bg, &bg_col); }
@@ -253,29 +216,26 @@ static uint32_t crosstalk_game_hub_row_draw(const crosstalk_game_hub_row_t *row_
     return crosstalk_ui_cell_text_put(render, col_cunt - (uint32_t)act_len, row, act, (uint64_t)sizeof(act), &fg_col, &bg_col);
 }
 
-static uint32_t crosstalk_game_hub_section_draw(crosstalk_game_hub_ctx_t *ctx, ldg_term_render_t *render, uint8_t src, const char *hd, uint32_t col_cunt, uint32_t *row)
+static uint32_t crosstalk_game_hub_section_draw(crosstalk_game_hub_ctx_t *ctx, ldg_term_render_t *render, uint32_t col_cunt, uint32_t *row)
 {
-    uint32_t shown = 0;
+    uint32_t shown = crosstalk_game_hub_vis_cunt_get(ctx);
     uint32_t ret = 0;
 
-    ret = crosstalk_ui_cell_rgba_put(render, (uint32_t)CROSSTALK_GAME_HUB_ORIG_COL, *row, hd, (uint64_t)CROSSTALK_GAME_HUB_LINE_CAP, (uint32_t)CROSSTALK_UI_THEME_STATUS_RGBA, 0x0);
+    ret = crosstalk_ui_cell_rgba_put(render, (uint32_t)CROSSTALK_GAME_HUB_ORIG_COL, *row, CROSSTALK_GAME_HUB_STEAM_HD, (uint64_t)CROSSTALK_GAME_HUB_LINE_CAP, (uint32_t)CROSSTALK_UI_THEME_STATUS_RGBA, 0x0);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
     (*row)++;
 
-    for (uint32_t idx = 0; idx < ctx->row_cunt && shown < (uint32_t)CROSSTALK_GAME_HUB_COL_CAP; idx++)
+    for (uint32_t idx = 0; idx < shown; idx++)
     {
         uint8_t sel_is = LDG_TRUTH_FALSE;
 
-        if (ctx->row[idx].src != src) { continue; }
+        if (ctx->sel_on == LDG_TRUTH_TRUE && ctx->row[idx].user_id == ctx->sel_user_id) { sel_is = LDG_TRUTH_TRUE; }
 
-        if (ctx->sel_on == LDG_TRUTH_TRUE && ctx->row[idx].user_id == ctx->sel_user_id && ctx->row[idx].src == ctx->sel_src) { sel_is = LDG_TRUTH_TRUE; }
-
-        ret = crosstalk_game_hub_row_draw(&ctx->row[idx], render, *row, col_cunt, sel_is, shown);
+        ret = crosstalk_game_hub_row_draw(&ctx->row[idx], render, *row, col_cunt, sel_is, idx);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
         (*row)++;
-        shown++;
     }
 
     if (shown != 0) { return LDG_ERR_AOK; }
@@ -296,12 +256,7 @@ static uint32_t hub_draw_cb(uint64_t win_id, void *user, ldg_term_render_t *rend
 
     if (win_id != (uint64_t)CROSSTALK_GAME_HUB_WINDOW_ID || col_cunt == 0 || row_cunt == 0) { return LDG_ERR_FUNC_ARG_INVALID; }
 
-    ret = crosstalk_game_hub_section_draw(ctx, render, (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM, CROSSTALK_GAME_HUB_STEAM_HD, col_cunt, &row);
-
-    row = row + CROSSTALK_GAME_HUB_SECTION_GAP;
-
-    if (ret == LDG_ERR_AOK) { ret = crosstalk_game_hub_section_draw(ctx, render, (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD, CROSSTALK_GAME_HUB_DISCORD_HD, col_cunt, &row); }
-
+    ret = crosstalk_game_hub_section_draw(ctx, render, col_cunt, &row);
     ctx->win.content_row_cunt = row;
 
     return ret;
@@ -319,7 +274,6 @@ static uint32_t crosstalk_game_hub_act(crosstalk_game_hub_ctx_t *ctx, const cros
 
     ctx->out_user_id = row_data->user_id;
     ctx->out_lobby_id = row_data->lobby_id;
-    ctx->out_src = row_data->src;
 
     ret = ldg_str_rbrcpy(ctx->out_name, row_data->name, (uint64_t)sizeof(ctx->out_name));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
@@ -327,54 +281,27 @@ static uint32_t crosstalk_game_hub_act(crosstalk_game_hub_ctx_t *ctx, const cros
     return LDG_ERR_AOK;
 }
 
-static uint32_t crosstalk_game_hub_shown_find(const crosstalk_game_hub_ctx_t *ctx, uint8_t src, uint32_t pick, uint32_t *out_idx)
+static uint32_t crosstalk_game_hub_pick(crosstalk_game_hub_ctx_t *ctx, uint32_t pick)
 {
-    uint32_t shown = 0;
-
-    *out_idx = UINT32_MAX;
-
-    for (uint32_t idx = 0; idx < ctx->row_cunt && shown < (uint32_t)CROSSTALK_GAME_HUB_COL_CAP; idx++)
-    {
-        if (ctx->row[idx].src != src) { continue; }
-
-        if (shown == pick)
-        {
-            *out_idx = idx;
-            return LDG_ERR_AOK;
-        }
-
-        shown++;
-    }
-
-    return LDG_ERR_NOT_FOUND;
-}
-
-static uint32_t crosstalk_game_hub_pick(crosstalk_game_hub_ctx_t *ctx, uint8_t src, uint32_t pick)
-{
-    uint32_t idx = UINT32_MAX;
-
-    if (crosstalk_game_hub_shown_find(ctx, src, pick, &idx) != LDG_ERR_AOK) { return LDG_ERR_AOK; }
+    if (pick >= crosstalk_game_hub_vis_cunt_get(ctx)) { return LDG_ERR_AOK; }
 
     ctx->sel_on = LDG_TRUTH_TRUE;
-    ctx->sel_user_id = ctx->row[idx].user_id;
-    ctx->sel_src = ctx->row[idx].src;
+    ctx->sel_user_id = ctx->row[pick].user_id;
 
-    return crosstalk_game_hub_act(ctx, &ctx->row[idx], LDG_TRUTH_FALSE);
+    return crosstalk_game_hub_act(ctx, &ctx->row[pick], LDG_TRUTH_FALSE);
 }
 
-static uint32_t crosstalk_game_hub_xoxo_pick(crosstalk_game_hub_ctx_t *ctx, uint8_t src, uint32_t pick)
+static uint32_t crosstalk_game_hub_xoxo_pick(crosstalk_game_hub_ctx_t *ctx, uint32_t pick)
 {
-    uint32_t idx = UINT32_MAX;
     uint32_t ret = 0;
 
-    if (crosstalk_game_hub_shown_find(ctx, src, pick, &idx) != LDG_ERR_AOK) { return LDG_ERR_AOK; }
+    if (pick >= crosstalk_game_hub_vis_cunt_get(ctx)) { return LDG_ERR_AOK; }
 
     ctx->out_action = CROSSTALK_GAME_HUB_ACTION_XOXO;
-    ctx->out_user_id = ctx->row[idx].user_id;
-    ctx->out_lobby_id = ctx->row[idx].lobby_id;
-    ctx->out_src = ctx->row[idx].src;
+    ctx->out_user_id = ctx->row[pick].user_id;
+    ctx->out_lobby_id = ctx->row[pick].lobby_id;
 
-    ret = ldg_str_rbrcpy(ctx->out_name, ctx->row[idx].name, (uint64_t)sizeof(ctx->out_name));
+    ret = ldg_str_rbrcpy(ctx->out_name, ctx->row[pick].name, (uint64_t)sizeof(ctx->out_name));
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)) { return ret; }
 
     return LDG_ERR_AOK;
@@ -383,7 +310,6 @@ static uint32_t crosstalk_game_hub_xoxo_pick(crosstalk_game_hub_ctx_t *ctx, uint
 static uint32_t hub_key_isr(uint64_t win_id, void *user, const ldg_term_key_event_t *key, uint8_t *consumed)
 {
     crosstalk_game_hub_ctx_t *ctx = (crosstalk_game_hub_ctx_t *)user;
-    uint32_t vis[CROSSTALK_GAME_HUB_VIS_CAP] = LDG_ARR_ZERO_INIT;
     uint32_t vis_cunt = 0;
     uint32_t pos = 0;
 
@@ -417,9 +343,9 @@ static uint32_t hub_key_isr(uint64_t win_id, void *user, const ldg_term_key_even
         {
             *consumed = LDG_TRUTH_TRUE;
 
-            if (seq == (uint8_t)CROSSTALK_GAME_HUB_XOXO_SEQ_LEN) { return crosstalk_game_hub_xoxo_pick(ctx, ctx->pick_src, key->codepoint - (uint32_t)LDG_ASCII_DIGIT_ZERO); }
+            if (seq == (uint8_t)CROSSTALK_GAME_HUB_XOXO_SEQ_LEN) { return crosstalk_game_hub_xoxo_pick(ctx, key->codepoint - (uint32_t)LDG_ASCII_DIGIT_ZERO); }
 
-            if (seq == 0) { return crosstalk_game_hub_pick(ctx, ctx->pick_src, key->codepoint - (uint32_t)LDG_ASCII_DIGIT_ZERO); }
+            if (seq == 0) { return crosstalk_game_hub_pick(ctx, key->codepoint - (uint32_t)LDG_ASCII_DIGIT_ZERO); }
 
             return LDG_ERR_AOK;
         }
@@ -429,26 +355,15 @@ static uint32_t hub_key_isr(uint64_t win_id, void *user, const ldg_term_key_even
     {
         ctx->pick_on = LDG_TRUTH_TRUE;
         ctx->pick_xoxo = 0;
-        ctx->pick_src = (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM;
         *consumed = LDG_TRUTH_TRUE;
 
         return LDG_ERR_AOK;
     }
 
-    if (key->codepoint == (uint32_t)CROSSTALK_GAME_HUB_KEY_DISCORD || key->codepoint == (uint32_t)CROSSTALK_GAME_HUB_KEY_DISCORD_SHIFTED)
-    {
-        ctx->pick_on = LDG_TRUTH_TRUE;
-        ctx->pick_xoxo = 0;
-        ctx->pick_src = (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD;
-        *consumed = LDG_TRUTH_TRUE;
-
-        return LDG_ERR_AOK;
-    }
-
-    vis_cunt = crosstalk_game_hub_vis_get(ctx, vis);
+    vis_cunt = crosstalk_game_hub_vis_cunt_get(ctx);
     if (vis_cunt == 0) { return LDG_ERR_AOK; }
 
-    pos = crosstalk_game_hub_sel_pos_get(ctx, vis, vis_cunt);
+    pos = crosstalk_game_hub_sel_pos_get(ctx, vis_cunt);
 
     if (key->key == (uint8_t)LDG_TERM_KEY_UP || key->key == (uint8_t)LDG_TERM_KEY_DOWN)
     {
@@ -457,8 +372,7 @@ static uint32_t hub_key_isr(uint64_t win_id, void *user, const ldg_term_key_even
         else if (pos + CROSSTALK_GAME_HUB_ROW_STEP < vis_cunt) { pos++; }
 
         ctx->sel_on = LDG_TRUTH_TRUE;
-        ctx->sel_user_id = ctx->row[vis[pos]].user_id;
-        ctx->sel_src = ctx->row[vis[pos]].src;
+        ctx->sel_user_id = ctx->row[pos].user_id;
         *consumed = LDG_TRUTH_TRUE;
 
         return LDG_ERR_AOK;
@@ -469,13 +383,13 @@ static uint32_t hub_key_isr(uint64_t win_id, void *user, const ldg_term_key_even
     if (key->key == (uint8_t)LDG_TERM_KEY_ENTER)
     {
         *consumed = LDG_TRUTH_TRUE;
-        return crosstalk_game_hub_act(ctx, &ctx->row[vis[pos]], LDG_TRUTH_FALSE);
+        return crosstalk_game_hub_act(ctx, &ctx->row[pos], LDG_TRUTH_FALSE);
     }
 
     if (key->text_cunt != 0 && key->text[0] == (uint32_t)CROSSTALK_GAME_HUB_KEY_RHS_ACTION)
     {
         *consumed = LDG_TRUTH_TRUE;
-        return crosstalk_game_hub_act(ctx, &ctx->row[vis[pos]], LDG_TRUTH_TRUE);
+        return crosstalk_game_hub_act(ctx, &ctx->row[pos], LDG_TRUTH_TRUE);
     }
 
     return LDG_ERR_AOK;
@@ -488,18 +402,17 @@ uint32_t crosstalk_game_hub_win_reg(crosstalk_game_hub_ctx_t *ctx, crosstalk_ui_
     return crosstalk_ui_window_reg(win_nav, (uint64_t)CROSSTALK_GAME_HUB_WINDOW_ID, CROSSTALK_GAME_HUB_TITLE, &ctx->win, hub_draw_cb, hub_key_isr, ctx, out_slot);
 }
 
-uint32_t crosstalk_game_hub_out_get(crosstalk_game_hub_ctx_t *ctx, crosstalk_game_hub_action_t *out_action, uint64_t *out_user_id, uint64_t *out_lobby_id, uint8_t *out_src, char *out_name, uint32_t out_name_cap)
+uint32_t crosstalk_game_hub_out_get(crosstalk_game_hub_ctx_t *ctx, crosstalk_game_hub_action_t *out_action, uint64_t *out_user_id, uint64_t *out_lobby_id, char *out_name, uint32_t out_name_cap)
 {
     uint32_t ret = 0;
 
-    if (LDG_UNLIKELY(ctx == 0x0 || out_action == 0x0 || out_user_id == 0x0 || out_lobby_id == 0x0 || out_src == 0x0 || out_name == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+    if (LDG_UNLIKELY(ctx == 0x0 || out_action == 0x0 || out_user_id == 0x0 || out_lobby_id == 0x0 || out_name == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     if (LDG_UNLIKELY(out_name_cap == 0)) { return LDG_ERR_FUNC_ARG_INVALID; }
 
     *out_action = ctx->out_action;
     *out_user_id = ctx->out_user_id;
     *out_lobby_id = ctx->out_lobby_id;
-    *out_src = ctx->out_src;
 
     out_name[0] = LDG_STR_TERM;
 

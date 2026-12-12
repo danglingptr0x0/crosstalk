@@ -33,6 +33,7 @@
 #define CROSSTALK_EDA_IC_FPGA_EMU_DRIVE_MAX 8
 #define CROSSTALK_EDA_IC_FPGA_RAM_WINDOW_TOP 0x0001000000000000ULL
 #define CROSSTALK_EDA_IC_FPGA_EMU_CLK_HZ 750000000
+#define CROSSTALK_EDA_IC_FPGA_EMU_SLOT_IRQ_SIG "ext_slot_irq"
 
 #define CROSSTALK_EDA_IC_FPGA_EMU_STAT_PROG_MAX 64
 #define CROSSTALK_EDA_IC_FPGA_EMU_STAT_NAME_CAP 24
@@ -105,6 +106,8 @@ uint32_t crosstalk_eda_ic_fpga_emu_init(crosstalk_eda_ic_fpga_emu_ctx_t *ctx);
 uint32_t crosstalk_eda_ic_fpga_emu_shutdown(crosstalk_eda_ic_fpga_emu_ctx_t *ctx);
 uint32_t crosstalk_eda_ic_fpga_emu_attach(crosstalk_eda_ic_fpga_emu_ctx_t *ctx, const char *path);
 uint32_t crosstalk_eda_ic_fpga_emu_rst(crosstalk_eda_ic_fpga_emu_ctx_t *ctx);
+/* Bits 0-3 drive slots 4-7. Write each transition on the emulation thread or while it is stopped. */
+uint32_t crosstalk_eda_ic_fpga_emu_slot_irq_set(const crosstalk_hdl_abi_t *abi, uint64_t levels);
 uint32_t crosstalk_eda_ic_fpga_emu_detach(crosstalk_eda_ic_fpga_emu_ctx_t *ctx);
 uint8_t crosstalk_eda_ic_fpga_emu_live_is(const crosstalk_eda_ic_fpga_emu_ctx_t *ctx);
 uint32_t crosstalk_eda_ic_fpga_emu_stat_init(crosstalk_eda_ic_fpga_emu_stat_t *stat);

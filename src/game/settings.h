@@ -40,7 +40,6 @@ typedef enum crosstalk_game_keybind_action
     CROSSTALK_GAME_KEYBIND_SHOT,
     CROSSTALK_GAME_KEYBIND_SAVE,
     CROSSTALK_GAME_KEYBIND_OPEN,
-    CROSSTALK_GAME_KEYBIND_INVITE,
     CROSSTALK_GAME_KEYBIND_CUNT
 } crosstalk_game_keybind_action_t;
 
@@ -84,8 +83,6 @@ typedef struct crosstalk_game_settings
     double grain_amount;
     double grade_lut_intensity;
     double light_intensity;
-    double discord_vol_in;
-    double discord_vol_out;
     uint32_t res_w;
     uint32_t res_h;
     uint32_t ssaa;
@@ -105,23 +102,15 @@ typedef struct crosstalk_game_settings
     uint8_t ssr_on;
     uint8_t sharp_on;
     uint8_t grain_on;
-    uint8_t discord_on;
-    uint8_t discord_presence_on;
-    uint8_t discord_voice_on;
-    uint8_t discord_self_mute;
-    uint8_t discord_self_deaf;
     uint8_t fab_safety_off;
     uint8_t fab_interlock_off;
-    uint8_t discord_link_on;
     uint8_t music_src;
-    uint8_t music_presence_on;
     uint8_t focus_pause_on;
-    uint8_t discord_ask_done;
     uint8_t pudding[CROSSTALK_GAME_SETTINGS_PUDDING_SIZE];
     uint32_t keybind[CROSSTALK_GAME_KEYBIND_CUNT];
     char music_whitelist[CROSSTALK_GAME_SETTINGS_WHITELIST_CAP][CROSSTALK_GAME_SETTINGS_WHITELIST_NAME_CAP];
+    uint8_t xoxo_pudding[4];
     uint64_t xoxo_id[CROSSTALK_GAME_SETTINGS_XOXO_CAP];
-    uint8_t xoxo_src[CROSSTALK_GAME_SETTINGS_XOXO_CAP];
 } crosstalk_game_settings_t;
 
 typedef struct crosstalk_game_settings_tip

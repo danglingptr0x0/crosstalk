@@ -21,10 +21,6 @@ env:
   MINGW_ROOT: /usr/x86_64-w64-mingw32
   LRS_LINUX: /opt/libresteam-linux
   LRS_WIN: /opt/x86_64-w64-mingw32
-  DISCORD_TAG: discordsdk
-  DISCORD_ZIP: DiscordSocialSdk-1.10.18247.zip
-  DISCORD_DIR: DiscordSocialSdk-1.10.18247
-  DISCORD_SHA512: f5269886f10855f445ce0bfc9a315013725955a1210684d33fe244823b482479a17766518280453accbd873e2097f836ddb7d742ee2245162f1729513d1a0dc3
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -73,17 +69,6 @@ jobs:
           persist-credentials: false
       - name: git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE/crosstalk"
-      - name: discord sdk
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$DISCORD_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$DISCORD_ZIP" --dir "$RUNNER_TEMP"
-          sdk_actual="$(sha512sum "$RUNNER_TEMP/$DISCORD_ZIP")"
-          test "${sdk_actual%% *}" = "$DISCORD_SHA512"
-          mkdir -p "crosstalk/$DISCORD_DIR"
-          unzip -q "$RUNNER_TEMP/$DISCORD_ZIP" -d "crosstalk/$DISCORD_DIR"
-          if [ ! -d "crosstalk/$DISCORD_DIR/discord_social_sdk" ]; then mv "crosstalk/$DISCORD_DIR"/*/discord_social_sdk "crosstalk/$DISCORD_DIR/"; fi
-          test -d "crosstalk/$DISCORD_DIR/discord_social_sdk/include"
       - name: toolchain
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,12 +131,11 @@ jobs:
           if [ -n "${RELTAG:-}" ]; then rel="$RELTAG"; fi
           echo "REL=$rel" >> "$GITHUB_ENV"
           echo "rel=$rel" >> "$GITHUB_OUTPUT"
-          sdk="crosstalk/$DISCORD_DIR/discord_social_sdk"
           lin="out/crosstalk-$rel-linux-amd64"
           win="out/crosstalk-$rel-windows-amd64"
           mkdir -p "$lin" "$win"
-          cp -L crosstalk/build/crosstalk crosstalk/build/libresteam.so /usr/local/lib/libdangling.so "$sdk/lib/release/libdiscord_partner_sdk.so" "$sdk"/lib/release/*.kef crosstalk/LICENSE "$lin/"
-          cp -L crosstalk/build-win/crosstalk.exe crosstalk/build-win/libresteam.dll crosstalk/build-win/libdangling.dll "$sdk/bin/release/discord_partner_sdk.dll" "$sdk/bin/release/discord_krisp.dll" "$sdk"/bin/release/*.kef crosstalk/LICENSE "$win/"
+          cp -L crosstalk/build/crosstalk crosstalk/build/libresteam.so /usr/local/lib/libdangling.so crosstalk/LICENSE "$lin/"
+          cp -L crosstalk/build-win/crosstalk.exe crosstalk/build-win/libresteam.dll crosstalk/build-win/libdangling.dll crosstalk/LICENSE "$win/"
           cp -r crosstalk/res "$lin/res"
           cp -r crosstalk/res "$win/res"
           tar -cJf "crosstalk-$rel-linux-amd64.tar.xz" -C out "crosstalk-$rel-linux-amd64"
@@ -194,7 +178,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sdk="crosstalk/$DISCORD_DIR/discord_social_sdk"
           c=steam/content
           mkdir -p "$c/win" "$c/linux" "$c/bloat_win" "$c/bloat_linux" "$RUNNER_TEMP/tcw" "$RUNNER_TEMP/wincc"
           gh release download --repo "$TC_REPO" --pattern '*-windows-amd64.tar.xz' --dir "$RUNNER_TEMP/tcw"
@@ -206,11 +189,11 @@ jobs:
           cp -L "$gccdir/crtbegin.o" "$gccdir/crtend.o" "$gccdir/crtfastmath.o" "$gccdir/libgcc.a" "$gccdir/libgcc_eh.a" "$RUNNER_TEMP/wincc/lib/gcc/x86_64-w64-mingw32/$(basename "$gccdir")/"
           cp -r "out/crosstalk-$REL-windows-amd64/." "$c/bloat_win/"
           cp -r "out/crosstalk-$REL-linux-amd64/." "$c/bloat_linux/"
-          cp -L crosstalk/tools/dangem/dangem.ps1 crosstalk/build-win/libresteam.dll crosstalk/build-win/libdangling.dll "$sdk/bin/release/discord_partner_sdk.dll" "$sdk/bin/release/discord_krisp.dll" "$sdk"/bin/release/*.kef crosstalk/LICENSE crosstalk/CONTRIBUTING "$c/win/"
-          cp -L crosstalk/tools/dangem/dangem.sh crosstalk/build/libresteam.so "$sdk/lib/release/libdiscord_partner_sdk.so" "$sdk"/lib/release/*.kef crosstalk/LICENSE crosstalk/CONTRIBUTING "$c/linux/"
+          cp -L crosstalk/tools/dangem/dangem.ps1 crosstalk/build-win/libresteam.dll crosstalk/build-win/libdangling.dll crosstalk/LICENSE crosstalk/CONTRIBUTING "$c/win/"
+          cp -L crosstalk/tools/dangem/dangem.sh crosstalk/build/libresteam.so crosstalk/LICENSE crosstalk/CONTRIBUTING "$c/linux/"
           mkdir -p "$c/linux/ldg/lib"
           cp -L /usr/local/lib/libdangling.so "$c/linux/ldg/lib/"
-          for t in win linux; do cp -r crosstalk/res "$c/$t/res"; cp -r crosstalk/src "$c/$t/src"; mkdir -p "$c/$t/$DISCORD_DIR/discord_social_sdk"; cp -r "$sdk/include" "$c/$t/$DISCORD_DIR/discord_social_sdk/include"; done
+          for t in win linux; do cp -r crosstalk/res "$c/$t/res"; cp -r crosstalk/src "$c/$t/src"; done
           mkdir -p "$c/win/build-win/dangem" "$c/linux/build/dangem"
           cp crosstalk/build-win/dangem/build-windows.lst crosstalk/build-win/dangem/RELEASE "$c/win/build-win/dangem/"
           cp crosstalk/build/dangem/build-linux.lst crosstalk/build/dangem/RELEASE "$c/linux/build/dangem/"

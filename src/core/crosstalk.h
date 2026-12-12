@@ -67,7 +67,6 @@
 #include "net/wire.h"
 #include "net/relay.h"
 #include "net/devreg/devreg.h"
-#include "net/discord.h"
 #include "net/inventory/inventory.h"
 #include "net/wshop/wshop.h"
 #include "wshop/item.h"
@@ -82,7 +81,6 @@
 #define CROSSTALK_CORE_REMOTE_OUT_CAP (CROSSTALK_EDA_IC_FPGA_REMOTE_WR_ARGS_CAP + CROSSTALK_EDA_IC_FPGA_REMOTE_KEY_CAP)
 #define CROSSTALK_CORE_CREDIT_TIME_PERIOD ((uint64_t)5 * LDG_MS_PER_SEC)
 #define CROSSTALK_CORE_CREDIT_TIME_DELTA_MAX ((uint64_t)30 * LDG_MS_PER_SEC)
-#define CROSSTALK_CORE_CREDIT_DISCORD_UNKNOWN 0U
 #define CROSSTALK_CORE_CREDIT_PEER_NONE 0U
 #define CROSSTALK_CORE_PRIVACY_STEP 1U
 #define CROSSTALK_CORE_TERM_SLOT 0
@@ -375,18 +373,6 @@
 #define CROSSTALK_CORE_JOIN_ASK_LINE_CUNT 3
 #define CROSSTALK_CORE_JOIN_ASK_LINE_NAME 0
 #define CROSSTALK_CORE_JOIN_ASK_LINE_KEYS 2
-#define CROSSTALK_CORE_DISCORD_ASK_TITLE "Discord"
-#define CROSSTALK_CORE_DISCORD_ASK_INTRO_TEXT "Crosstalk supports connecting to Discord."
-#define CROSSTALK_CORE_DISCORD_ASK_GAIN_TEXT "This brings chat and notifs inside the TUI."
-#define CROSSTALK_CORE_DISCORD_ASK_KEYS_TEXT "Connect now? Y/N"
-#define CROSSTALK_CORE_DISCORD_ASK_LINE_CUNT 3
-#define CROSSTALK_CORE_DISCORD_ASK_LINE_INTRO 0
-#define CROSSTALK_CORE_DISCORD_ASK_LINE_GAIN 1
-#define CROSSTALK_CORE_DISCORD_ASK_LINE_KEYS 2
-#define CROSSTALK_CORE_DISCORD_ASK_PROC_CAP 4096
-#define CROSSTALK_CORE_DISCORD_PROC_PATTERN "Discord"
-#define CROSSTALK_CORE_DISCORD_PROC_PATTERN_LOWER "discord"
-#define CROSSTALK_CORE_DISCORD_PUDDING_SIZE 4
 #define CROSSTALK_CORE_KBD_NAME_CAP 64
 #define CROSSTALK_CORE_KBD_LIST_CAP 8
 #define CROSSTALK_CORE_KBD_PERIOD 10000
@@ -817,10 +803,6 @@ typedef struct crosstalk_core_win_nav_entry
 #define CROSSTALK_CORE_EXTRAS_TITLE_TAG "NOTE title:"
 #define CROSSTALK_CORE_EXTRAS_SEP ';'
 #define CROSSTALK_CORE_EXTRAS_STEP 1
-#define CROSSTALK_CORE_DISCORD_INVITE_CMD "/invite"
-#define CROSSTALK_CORE_DISCORD_INVITE_TEXT "join my board"
-#define CROSSTALK_CORE_DISCORD_LINK_FAIL_TEXT "linking needs the official Discord client running"
-#define CROSSTALK_CORE_NOTIFY_TITLE_DISCORD "Crosstalk: Discord"
 #define CROSSTALK_CORE_NOTIFY_TITLE_STEAM "Crosstalk: Steam"
 #define CROSSTALK_CORE_NOTIFY_TITLE_SESH "Crosstalk"
 #define CROSSTALK_CORE_HUB_OTHER_GAME_TEXT "Playing other game"
@@ -831,10 +813,7 @@ typedef struct crosstalk_core_win_nav_entry
 #define CROSSTALK_CORE_OST_DOWNLOAD_TEXT "downloading the soundtrack; press play again once it finishes"
 #define CROSSTALK_CORE_OST_FAIL_TEXT "could not start the soundtrack"
 #define CROSSTALK_CORE_OST_MISPLACED_TEXT "the soundtrack is installed but its tracks are not where the game looks"
-#define CROSSTALK_CORE_MUSIC_PRESENCE_CAP 128
 #define CROSSTALK_CORE_ACTIVITY_PRESENCE_CAP 96
-#define CROSSTALK_CORE_STATE_PRESENCE_CAP 192
-#define CROSSTALK_CORE_PRESENCE_JOIN_FMT "%.95s; %.63s"
 #define CROSSTALK_CORE_TERM_PRESENCE_FMT "On the horn: %.31s"
 #define CROSSTALK_CORE_FPGA_PRESENCE_FMT "Simulating \"%.31s\""
 #define CROSSTALK_CORE_FPGA_PRESENCE_RATE_FMT "Simulating \"%.31s\" @ %.7s Hz; %.7s cycles in"
@@ -875,14 +854,6 @@ typedef struct crosstalk_core_win_nav_entry
 #define CROSSTALK_CORE_NOTIFY_ICO_REL "img/crosstalk.ico"
 #define CROSSTALK_CORE_NOTIFY_TIP "Crosstalk"
 #define CROSSTALK_CORE_CHAT_SESH_NAME "session"
-#define CROSSTALK_CORE_CHAT_LOBBY_NAME "lobby"
-#define CROSSTALK_CORE_DISCORD_TKT_CAP 1024
-#define CROSSTALK_CORE_DISCORD_TKT_HEX_CAP 2048
-#define CROSSTALK_CORE_DISCORD_TKT_IDENT "discord"
-#define CROSSTALK_CORE_DISCORD_HEX_PER_BYTE 2
-#define CROSSTALK_CORE_DISCORD_HEX_HI 0
-#define CROSSTALK_CORE_DISCORD_HEX_LO 1
-#define CROSSTALK_CORE_DISCORD_HEX_PAIR_CAP 3
 #define CROSSTALK_CORE_PEER_STATE_PERIOD ((uint64_t)2 * LDG_MS_PER_SEC)
 #define CROSSTALK_CORE_PEER_STATE_AFK ((uint64_t)180 * LDG_MS_PER_SEC)
 #define CROSSTALK_CORE_SOUNDTRACK_APP_ID 4912620U
@@ -925,9 +896,7 @@ typedef struct crosstalk_core_win_nav_entry
 #define CROSSTALK_CORE_STEAM_APP_ID_ENV "SteamAppId"
 #define CROSSTALK_CORE_STEAM_GAME_ID_ENV "SteamGameId"
 #define CROSSTALK_CORE_STEAM_APP_ID_CAP 24
-#define CROSSTALK_CORE_IDENT_CAP 16
-#define CROSSTALK_CORE_IDENT_FILE "ident.dat"
-#define CROSSTALK_CORE_IDENT_MODE 0600
+#define CROSSTALK_CORE_PEER_STATE_CAP 16
 #define CROSSTALK_CORE_LOBBY_TOAST_PAD 32
 #define CROSSTALK_CORE_STORE_FLAG_NONE 0U
 #define CROSSTALK_CORE_LIBRESTEAM_BACKEND_CUNT 1U
@@ -941,20 +910,13 @@ typedef struct crosstalk_ctx
     libresteam_backend_set_t libresteam_set;
     crosstalk_net_libresteam_cb_t net_cb;
     crosstalk_net_libresteam_ctx_t libresteam_net;
-    crosstalk_net_discord_ctx_t discord;
     crosstalk_net_inventory_ctx_t inventory;
     crosstalk_net_relay_ctx_t relay;
     uint32_t cpuset_id[CROSSTALK_CORE_CPUSET_SIBLING_CAP];
     uint32_t cpuset_cunt;
     uint8_t cpuset_ok;
-    uint8_t discord_live;
-    uint8_t discord_auth_req;
-    uint8_t discord_restore_req;
-    uint8_t discord_relink_req;
     uint8_t libresteam_live;
-    uint8_t discord_ask_due;
-    uint8_t discord_ask_open;
-    uint8_t discord_pudding[CROSSTALK_CORE_DISCORD_PUDDING_SIZE];
+    uint8_t net_pudding[2];
     uint64_t xoxo_next;
     uint64_t statusline_flash_from;
     uint64_t statusline_flash_until;
@@ -963,7 +925,6 @@ typedef struct crosstalk_ctx
     ldg_sys_kb_t kbd_list[CROSSTALK_CORE_KBD_LIST_CAP];
     uint64_t kbd_next;
     uint64_t join_lobby_pending;
-    uint64_t discord_invite_prev;
     crosstalk_game_progression_queue_ctx_t progression_queue;
     uint8_t progression_queue_ok;
     uint8_t progression_pudding[7];
@@ -994,6 +955,7 @@ typedef struct crosstalk_ctx
     char attach_mem_mod[LDG_SYS_MOD_NAME_MAX];
     char attach_cell[CROSSTALK_CORE_ATTACH_CELL_CAP][CROSSTALK_CORE_ATTACH_CELL_TEXT_CAP];
     uint64_t hub_sync_next_ms;
+    uint64_t notify_id;
     uint64_t water_period_ms;
     uint64_t water_next_ms;
     uint64_t join_ask_seen_ms;
@@ -1020,9 +982,8 @@ typedef struct crosstalk_ctx
     uint8_t key_esc;
     uint8_t key_save;
     uint8_t key_open;
-    uint8_t key_invite;
     uint8_t key_esc_shift;
-    uint8_t key_pudding[5];
+    uint8_t key_pudding[6];
     crosstalk_core_cmdline_ctx_t cmdline;
     char defer_text[CROSSTALK_CORE_DEFER_CAP][CROSSTALK_CORE_DEFER_TEXT_CAP];
     uint32_t defer_kind[CROSSTALK_CORE_DEFER_CAP];
@@ -1108,10 +1069,7 @@ typedef struct crosstalk_ctx
     uint64_t instability_next;
     ldg_sched_event_desc_t fixed_event;
     ldg_sched_event_desc_t step_event;
-    crosstalk_net_wire_ident_t ident[CROSSTALK_CORE_IDENT_CAP];
-    uint32_t ident_cunt;
-    uint8_t ident_pudding[4];
-    crosstalk_net_wire_peer_state_t peer_state[CROSSTALK_CORE_IDENT_CAP];
+    crosstalk_net_wire_peer_state_t peer_state[CROSSTALK_CORE_PEER_STATE_CAP];
     uint32_t peer_state_cunt;
     uint8_t peer_state_pudding[4];
     uint64_t peer_state_next;
@@ -1234,7 +1192,10 @@ typedef struct crosstalk_ctx
     uint8_t settings_applied_ok;
     uint8_t mp_busy;
     uint8_t conf_on;
-    uint8_t lobby_member_pudding[5];
+    uint8_t onboard;
+    uint8_t onboard_saved;
+    uint8_t lobby_member_pudding[3];
+    uint64_t conf_retry_at;
     uint64_t mp_host_retry_next;
     crosstalk_net_devreg_t devreg;
     crosstalk_net_devreg_info_t dev_info[CROSSTALK_CORE_DEV_INFO_CAP];

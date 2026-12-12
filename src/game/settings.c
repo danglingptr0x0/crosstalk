@@ -11,15 +11,20 @@
 #include <dangling/core/macros.h>
 #include <dangling/str/str.h>
 
-#define SETTINGS_DOUBLE_CUNT 40
+#define SETTINGS_DOUBLE_CUNT 38
+#define SETTINGS_RESERVED_VOL_LEN (2U * sizeof(double))
 #define SETTINGS_UINT32_CUNT 8
+#define SETTINGS_FX_TOGGLE_CUNT 11
+#define SETTINGS_RESERVED_VOICE_LEN 5
 #define SETTINGS_TOGGLE_CUNT 22
 #define SETTINGS_KEYBIND_CUNT CROSSTALK_GAME_KEYBIND_CUNT
 #define SETTINGS_WHITELIST_LEN (CROSSTALK_GAME_SETTINGS_WHITELIST_CAP * CROSSTALK_GAME_SETTINGS_WHITELIST_NAME_CAP)
-#define SETTINGS_DISCORD_ASK_LEN 1
+#define SETTINGS_RESERVED_ASK_LEN 1
+#define SETTINGS_RESERVED_BIND_LEN sizeof(uint32_t)
+#define SETTINGS_XOXO_SRC_STEAM 1U
 #define SETTINGS_XOXO_ID_LEN (CROSSTALK_GAME_SETTINGS_XOXO_CAP * 8)
 #define SETTINGS_XOXO_SRC_LEN CROSSTALK_GAME_SETTINGS_XOXO_CAP
-#define SETTINGS_BLOB_LEN (SETTINGS_DOUBLE_CUNT * 8 + SETTINGS_UINT32_CUNT * 4 + SETTINGS_TOGGLE_CUNT + SETTINGS_KEYBIND_CUNT * 4 + SETTINGS_WHITELIST_LEN + SETTINGS_DISCORD_ASK_LEN + SETTINGS_XOXO_ID_LEN + SETTINGS_XOXO_SRC_LEN)
+#define SETTINGS_BLOB_LEN (SETTINGS_DOUBLE_CUNT * 8 + SETTINGS_RESERVED_VOL_LEN + SETTINGS_UINT32_CUNT * 4 + SETTINGS_TOGGLE_CUNT + SETTINGS_KEYBIND_CUNT * 4 + SETTINGS_RESERVED_BIND_LEN + SETTINGS_WHITELIST_LEN + SETTINGS_RESERVED_ASK_LEN + SETTINGS_XOXO_ID_LEN + SETTINGS_XOXO_SRC_LEN)
 #define SETTINGS_KEYBIND_CTRL_FIRST 0x01U
 #define SETTINGS_KEYBIND_CTRL_LAST 0x1AU
 #define SETTINGS_KEYBIND_CTRL_BASE 'a'
@@ -137,18 +142,30 @@ uint32_t crosstalk_game_settings_serialize(const crosstalk_game_settings_t *sett
 
     if (cap < SETTINGS_BLOB_LEN) { return LDG_ERR_BOUNDS; }
 
+    memset(out, 0, SETTINGS_BLOB_LEN);
+
     for (idx = 0; idx < SETTINGS_DOUBLE_CUNT; idx++) { buff_wr(out, &offset, settings_double_at_get(settings, idx), 8); }
 
+    offset += (uint32_t)SETTINGS_RESERVED_VOL_LEN;
     for (idx = 0; idx < SETTINGS_UINT32_CUNT; idx++) { buff_wr(out, &offset, settings_uint32_at_get(settings, idx), 4); }
 
-    for (idx = 0; idx < SETTINGS_TOGGLE_CUNT; idx++) { buff_wr(out, &offset, settings_toggle_at_get(settings, idx), 1); }
+    for (idx = 0; idx < SETTINGS_FX_TOGGLE_CUNT; idx++) { buff_wr(out, &offset, settings_toggle_at_get(settings, idx), 1); }
+
+    offset += SETTINGS_RESERVED_VOICE_LEN;
+    buff_wr(out, &offset, &settings->fab_safety_off, sizeof(settings->fab_safety_off));
+    buff_wr(out, &offset, &settings->fab_interlock_off, sizeof(settings->fab_interlock_off));
+    offset++;
+    buff_wr(out, &offset, &settings->music_src, sizeof(settings->music_src));
+    offset++;
+    buff_wr(out, &offset, &settings->focus_pause_on, sizeof(settings->focus_pause_on));
 
     for (idx = 0; idx < SETTINGS_KEYBIND_CUNT; idx++) { buff_wr(out, &offset, &settings->keybind[idx], 4); }
 
+    offset += (uint32_t)SETTINGS_RESERVED_BIND_LEN;
     buff_wr(out, &offset, settings->music_whitelist, (uint32_t)SETTINGS_WHITELIST_LEN);
-    buff_wr(out, &offset, &settings->discord_ask_done, (uint32_t)SETTINGS_DISCORD_ASK_LEN);
+    offset += SETTINGS_RESERVED_ASK_LEN;
     buff_wr(out, &offset, settings->xoxo_id, (uint32_t)SETTINGS_XOXO_ID_LEN);
-    buff_wr(out, &offset, settings->xoxo_src, (uint32_t)SETTINGS_XOXO_SRC_LEN);
+    for (idx = 0; idx < (uint32_t)CROSSTALK_GAME_SETTINGS_XOXO_CAP; idx++) { if (settings->xoxo_id[idx] != 0) { out[offset + idx] = SETTINGS_XOXO_SRC_STEAM; } }
 
     return LDG_ERR_AOK;
 }
@@ -164,18 +181,26 @@ uint32_t crosstalk_game_settings_deserialize(crosstalk_game_settings_t *settings
 
     for (idx = 0; idx < SETTINGS_DOUBLE_CUNT; idx++) { buff_rd(buff, &offset, settings_double_at_wr_get(settings, idx), 8); }
 
+    offset += (uint32_t)SETTINGS_RESERVED_VOL_LEN;
     for (idx = 0; idx < SETTINGS_UINT32_CUNT; idx++) { buff_rd(buff, &offset, settings_uint32_at_wr_get(settings, idx), 4); }
 
-    for (idx = 0; idx < SETTINGS_TOGGLE_CUNT; idx++) { buff_rd(buff, &offset, settings_toggle_at_wr_get(settings, idx), 1); }
+    for (idx = 0; idx < SETTINGS_FX_TOGGLE_CUNT; idx++) { buff_rd(buff, &offset, settings_toggle_at_wr_get(settings, idx), 1); }
+
+    offset += SETTINGS_RESERVED_VOICE_LEN;
+    buff_rd(buff, &offset, &settings->fab_safety_off, sizeof(settings->fab_safety_off));
+    buff_rd(buff, &offset, &settings->fab_interlock_off, sizeof(settings->fab_interlock_off));
+    offset++;
+    buff_rd(buff, &offset, &settings->music_src, sizeof(settings->music_src));
+    offset++;
+    buff_rd(buff, &offset, &settings->focus_pause_on, sizeof(settings->focus_pause_on));
 
     for (idx = 0; idx < SETTINGS_KEYBIND_CUNT; idx++) { buff_rd(buff, &offset, &settings->keybind[idx], 4); }
 
+    offset += (uint32_t)SETTINGS_RESERVED_BIND_LEN;
     buff_rd(buff, &offset, settings->music_whitelist, (uint32_t)SETTINGS_WHITELIST_LEN);
-    buff_rd(buff, &offset, &settings->discord_ask_done, (uint32_t)SETTINGS_DISCORD_ASK_LEN);
+    offset += SETTINGS_RESERVED_ASK_LEN;
     buff_rd(buff, &offset, settings->xoxo_id, (uint32_t)SETTINGS_XOXO_ID_LEN);
-    buff_rd(buff, &offset, settings->xoxo_src, (uint32_t)SETTINGS_XOXO_SRC_LEN);
-
-    if (settings->discord_ask_done != LDG_TRUTH_FALSE) { settings->discord_ask_done = LDG_TRUTH_TRUE; }
+    for (idx = 0; idx < (uint32_t)CROSSTALK_GAME_SETTINGS_XOXO_CAP; idx++) { if (buff[offset + idx] != SETTINGS_XOXO_SRC_STEAM) { settings->xoxo_id[idx] = 0; } }
 
     for (idx = 0; idx < (uint32_t)CROSSTALK_GAME_SETTINGS_WHITELIST_CAP; idx++) { settings->music_whitelist[idx][CROSSTALK_GAME_SETTINGS_WHITELIST_NAME_CAP - LDG_STR_TERM_SIZE] = LDG_STR_TERM; }
 
@@ -321,7 +346,6 @@ uint32_t crosstalk_game_settings_keybind_default_fill(uint32_t *binds, uint32_t 
     binds[CROSSTALK_GAME_KEYBIND_SHOT] = (uint32_t)CROSSTALK_GAME_KEYBIND_ALT | (uint32_t)SETTINGS_KEYBIND_SHOT_CODE;
     binds[CROSSTALK_GAME_KEYBIND_SAVE] = (uint32_t)CROSSTALK_GAME_KEYBIND_CTRL | (uint32_t)SETTINGS_KEYBIND_SAVE_CODE;
     binds[CROSSTALK_GAME_KEYBIND_OPEN] = (uint32_t)CROSSTALK_GAME_KEYBIND_CTRL | (uint32_t)SETTINGS_KEYBIND_OPEN_CODE;
-    binds[CROSSTALK_GAME_KEYBIND_INVITE] = (uint32_t)CROSSTALK_GAME_KEYBIND_SPECIAL | (uint32_t)LDG_TERM_KEY_F4;
 
     return LDG_ERR_AOK;
 }

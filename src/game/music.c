@@ -597,33 +597,6 @@ uint32_t crosstalk_game_music_stat_deserialize(crosstalk_game_music_ctx_t *ctx, 
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_music_now_playing_get(const crosstalk_game_music_ctx_t *ctx, char *out, uint32_t out_cap)
-{
-    uint64_t len = 0;
-    uint32_t ret = 0;
-
-    if (LDG_UNLIKELY(ctx == 0x0 || out == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    if (LDG_UNLIKELY(out_cap == 0)) { return LDG_ERR_FUNC_ARG_INVALID; }
-
-    out[0] = LDG_STR_TERM;
-
-    if (ctx->state != (uint8_t)CROSSTALK_GAME_MUSIC_STATE_PLAYING) { return LDG_ERR_NOT_FOUND; }
-
-    if (ctx->title[0] == LDG_STR_TERM) { return LDG_ERR_NOT_FOUND; }
-
-    if (ctx->artist[0] != LDG_STR_TERM) { ret = ldg_str_fmt(out, (uint64_t)out_cap, &len, CROSSTALK_GAME_MUSIC_TRACK_FMT, ctx->title, ctx->artist); }
-    else { ret = ldg_str_fmt(out, (uint64_t)out_cap, &len, "%.95s", ctx->title); }
-
-    if (ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC)
-    {
-        out[0] = LDG_STR_TERM;
-        return ret;
-    }
-
-    return LDG_ERR_AOK;
-}
-
 uint32_t crosstalk_game_music_transport(crosstalk_game_music_ctx_t *ctx, uint32_t action, uint8_t *out_ld_req)
 {
     uint8_t prev_pressed = action == (uint32_t)CROSSTALK_GAME_MUSIC_ACTION_PREV ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;

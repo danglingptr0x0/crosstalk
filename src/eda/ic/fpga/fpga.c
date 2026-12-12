@@ -1998,16 +1998,26 @@ uint32_t crosstalk_eda_ic_fpga_sig_poke(crosstalk_eda_ic_fpga_ctx_t *ctx, uint32
 
     if (slot->emu == LDG_TRUTH_TRUE)
     {
-        uint32_t emu_sig = 0;
+        uint32_t width = CROSSTALK_EDA_IC_FPGA_EMU_SIG_WIDTH;
 
         if (slot->abi == 0x0 || slot->abi->ok != LDG_TRUTH_TRUE) { return LDG_ERR_NOT_INIT; }
 
-        emu_sig = slot->abi->sig_find(sig_name);
-        if (emu_sig == (uint32_t)CROSSTALK_HDL_ABI_SIG_NONE) { return CROSSTALK_EDA_IC_FPGA_ERR_MEM_SIG; }
+        if (strcmp(sig_name, CROSSTALK_EDA_IC_FPGA_EMU_SLOT_IRQ_SIG) == 0)
+        {
+            ret = crosstalk_eda_ic_fpga_emu_slot_irq_set(slot->abi, val);
+            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return ret; }
 
-        slot->abi->poke(emu_sig, val);
+            width = LDG_NIBBLE_BITS;
+        }
+        else
+        {
+            uint32_t emu_sig = slot->abi->sig_find(sig_name);
+            if (emu_sig == (uint32_t)CROSSTALK_HDL_ABI_SIG_NONE) { return CROSSTALK_EDA_IC_FPGA_ERR_MEM_SIG; }
 
-        if (quiet != LDG_TRUTH_TRUE) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "fpga: poke; sig: %.63s; val: 0x%X64; width: %u32", sig_name, val, (uint32_t)CROSSTALK_EDA_IC_FPGA_EMU_SIG_WIDTH); }
+            slot->abi->poke(emu_sig, val);
+        }
+
+        if (quiet != LDG_TRUTH_TRUE) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "fpga: poke; sig: %.63s; val: 0x%X64; width: %u32", sig_name, val, width); }
 
         return LDG_ERR_AOK;
     }
@@ -2069,7 +2079,7 @@ uint32_t crosstalk_eda_ic_fpga_sig_peek(const crosstalk_eda_ic_fpga_ctx_t *ctx, 
         if (emu_sig == (uint32_t)CROSSTALK_HDL_ABI_SIG_NONE) { return CROSSTALK_EDA_IC_FPGA_ERR_MEM_SIG; }
 
         *out_val = slot->abi->peek(emu_sig);
-        *out_width = (uint32_t)CROSSTALK_EDA_IC_FPGA_EMU_SIG_WIDTH;
+        *out_width = slot->emu == LDG_TRUTH_TRUE && strcmp(sig_name, CROSSTALK_EDA_IC_FPGA_EMU_SLOT_IRQ_SIG) == 0 ? LDG_NIBBLE_BITS : (uint32_t)CROSSTALK_EDA_IC_FPGA_EMU_SIG_WIDTH;
 
         return LDG_ERR_AOK;
     }

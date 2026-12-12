@@ -3,12 +3,6 @@ THIRD-PARTY SOFTWARE AND ASSETS (included or referenced on store page, community
 Steamworks SDK
 Valve Corporation
 
-Discord Social SDK
-Discord Inc.
-
-Krisp voice models
-Krisp Technologies Inc.
-
 Clang and LLD, from the LLVM Project
 Apache License 2.0 with LLVM Exceptions
 https://llvm.org

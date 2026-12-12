@@ -116,7 +116,6 @@ uint32_t crosstalk_game_music_poll_run(crosstalk_game_music_ctx_t *ctx);
 uint32_t crosstalk_game_music_width_get(const crosstalk_game_music_ctx_t *ctx, uint32_t *out);
 uint32_t crosstalk_game_music_draw(const crosstalk_game_music_ctx_t *ctx, ldg_term_render_t *render, uint32_t col, uint32_t row, uint32_t col_cap, uint32_t rest_rgba);
 uint32_t crosstalk_game_music_transport(crosstalk_game_music_ctx_t *ctx, uint32_t action, uint8_t *out_ld_req);
-uint32_t crosstalk_game_music_now_playing_get(const crosstalk_game_music_ctx_t *ctx, char *out, uint32_t out_cap);
 uint8_t crosstalk_game_music_native_is(const crosstalk_game_music_ctx_t *ctx);
 uint8_t crosstalk_game_music_kind_get(const crosstalk_game_music_ctx_t *ctx);
 uint32_t crosstalk_game_music_file_play(crosstalk_game_music_ctx_t *ctx, const char *path, uint8_t kind);

@@ -17,7 +17,6 @@ typedef enum crosstalk_game_chat_group
 {
     CROSSTALK_GAME_CHAT_GROUP_SESH = 0,
     CROSSTALK_GAME_CHAT_GROUP_STEAM,
-    CROSSTALK_GAME_CHAT_GROUP_DISCORD,
     CROSSTALK_GAME_CHAT_GROUP_CUNT
 } crosstalk_game_chat_group_t;
 
@@ -57,10 +56,9 @@ typedef struct crosstalk_game_chat_ctx
     uint8_t group_seen;
     uint8_t out_send;
     uint8_t sesh_live;
-    uint8_t discord_live;
     uint8_t unseen;
     uint8_t nogo;
-    uint8_t pudding[5];
+    uint8_t pudding[2];
 } crosstalk_game_chat_ctx_t;
 
 uint32_t crosstalk_game_chat_init(crosstalk_game_chat_ctx_t *ctx);
@@ -75,7 +73,7 @@ uint32_t crosstalk_game_chat_conv_reach_set(crosstalk_game_chat_ctx_t *ctx, uint
 uint32_t crosstalk_game_chat_push(crosstalk_game_chat_ctx_t *ctx, uint8_t group, uint64_t peer_id, const char *conv_name, const char *name, const char *text, uint8_t self);
 uint64_t crosstalk_game_chat_peer_get(const crosstalk_game_chat_ctx_t *ctx, uint8_t group);
 uint32_t crosstalk_game_chat_win_reg(crosstalk_game_chat_ctx_t *ctx, crosstalk_ui_window_ctx_t *win_nav, uint32_t *out_slot);
-uint32_t crosstalk_game_chat_frame_set(crosstalk_game_chat_ctx_t *ctx, uint8_t sesh_live, uint8_t discord_live);
+uint32_t crosstalk_game_chat_frame_set(crosstalk_game_chat_ctx_t *ctx, uint8_t sesh_live);
 uint32_t crosstalk_game_chat_out_get(crosstalk_game_chat_ctx_t *ctx, char *out_text, uint32_t out_cap, uint8_t *out_send);
 
 #endif

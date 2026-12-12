@@ -79,13 +79,10 @@
 #define CROSSTALK_STATUSLINE_ROWS 1
 #define CROSSTALK_STATUSLINE_BG_COL 0x10141CFFU
 #define CROSSTALK_STATUSLINE_SEP " | "
-#define CROSSTALK_STATUSLINE_FRIEND_STEAM_FMT "Friends online: Steam: %.11s"
-#define CROSSTALK_STATUSLINE_FRIEND_DISCORD_FMT "Discord: %.11s"
+#define CROSSTALK_STATUSLINE_FRIEND_STEAM_FMT "Steam friends online: %.11s"
 #define CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM 0
 #define CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM_SEP 1
-#define CROSSTALK_STATUSLINE_FRIEND_PIECE_DISCORD 2
-#define CROSSTALK_STATUSLINE_FRIEND_PIECE_DISCORD_SEP 3
-#define CROSSTALK_STATUSLINE_FRIEND_PIECE_CUNT 4
+#define CROSSTALK_STATUSLINE_FRIEND_PIECE_CUNT 2
 #define CROSSTALK_STATUSLINE_FRIEND_NA_TEXT "N/A"
 #define CROSSTALK_STATUSLINE_FRIEND_CUNT_CAP 12
 #define CROSSTALK_STATUSLINE_FRIEND_LINE_CAP 64
@@ -139,6 +136,7 @@
 #define CROSSTALK_MP_PLAYERS_MIN 2U
 #define CROSSTALK_MP_PLAYERS_STEP 2U
 #define CROSSTALK_SAVE_FILE "crosstalk_save.xtlk"
+#define CROSSTALK_CONF_RETRY_MS LDG_MS_PER_SEC
 #define CROSSTALK_CONF_FILE "conf.xconf"
 #define CROSSTALK_SAVE_DIR_MODE 0755
 #define CROSSTALK_LOG_FILE "crosstalk.log"
@@ -753,35 +751,6 @@ static uint32_t crosstalk_newproject_list_build(crosstalk_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-static uint8_t crosstalk_discord_client_running_is(void)
-{
-    ldg_sys_proc_info_t *proc = 0x0;
-    uint64_t cunt = 0;
-    uint64_t at = 0;
-    uint64_t hit = 0;
-    uint8_t found = LDG_TRUTH_FALSE;
-    uint32_t ret = 0;
-
-    ret = ldg_mem_alloc((uint64_t)CROSSTALK_CORE_DISCORD_ASK_PROC_CAP * (uint64_t)sizeof(*proc), (void **)&proc);
-    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { return (uint8_t)ret; }
-
-    ret = ldg_sys_proc_list(proc, (uint64_t)CROSSTALK_CORE_DISCORD_ASK_PROC_CAP, &cunt);
-    if (ret != LDG_ERR_AOK && ret != LDG_ERR_FULL)
-    {
-        ldg_mem_dealloc(proc);
-        return (uint8_t)ret;
-    }
-
-    if (cunt > (uint64_t)CROSSTALK_CORE_DISCORD_ASK_PROC_CAP) { cunt = (uint64_t)CROSSTALK_CORE_DISCORD_ASK_PROC_CAP; }
-
-    for (at = 0; at < cunt && found == LDG_TRUTH_FALSE; at++) { if (ldg_str_substring_find(proc[at].name, CROSSTALK_CORE_DISCORD_PROC_PATTERN, (uint64_t)LDG_SYS_PROC_NAME_MAX, &hit) == LDG_ERR_AOK) { found = LDG_TRUTH_TRUE; }
-        else if (ldg_str_substring_find(proc[at].name, CROSSTALK_CORE_DISCORD_PROC_PATTERN_LOWER, (uint64_t)LDG_SYS_PROC_NAME_MAX, &hit) == LDG_ERR_AOK) { found = LDG_TRUTH_TRUE; } }
-
-    ldg_mem_dealloc(proc);
-
-    return found;
-}
-
 static uint32_t settings_preload(crosstalk_ctx_t *ctx)
 {
     char path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
@@ -797,7 +766,8 @@ static uint32_t settings_preload(crosstalk_ctx_t *ctx)
     if (ctx->conf_path[0] != LDG_STR_TERM && ldg_io_path_exists_is(ctx->conf_path) == LDG_TRUTH_TRUE)
     {
         ctx->conf_on = LDG_TRUTH_TRUE;
-        ret = crosstalk_game_save_settings_rd(ctx->conf_path, &ctx->game.settings, &present);
+        ret = crosstalk_game_save_settings_rd(ctx->conf_path, &ctx->game.settings, &present, &ctx->onboard);
+        ctx->onboard_saved = ctx->onboard;
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: conf load; path: %s; err: %u32; present: %u32", ctx->conf_path, ret, (uint32_t)present);
         ctx->conf_saved = ctx->game.settings;
 
@@ -818,7 +788,7 @@ static uint32_t settings_preload(crosstalk_ctx_t *ctx)
     ret = crosstalk_game_board_path_build(&ctx->board_sel, CROSSTALK_BOARD_SEL_NEWEST_IDX, path, (uint64_t)sizeof(path));
     if (ret != LDG_ERR_AOK) { return ret; }
 
-    ret = crosstalk_game_save_settings_rd(path, &ctx->game.settings, &present);
+    ret = crosstalk_game_save_settings_rd(path, &ctx->game.settings, &present, 0x0);
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: settings preload; path: %s; err: %u32; present: %u32", path, ret, (uint32_t)present);
 
     return ret;
@@ -832,16 +802,18 @@ static void conf_sync(crosstalk_ctx_t *ctx)
 
     if (ctx->conf_path[0] == LDG_STR_TERM || ctx->game.ld_active != 0) { return; }
 
-    if (memcmp(&ctx->conf_saved, &ctx->game.settings, sizeof(ctx->conf_saved)) == 0) { return; }
+    if (ctx->time < ctx->conf_retry_at || (ctx->onboard_saved == ctx->onboard && memcmp(&ctx->conf_saved, &ctx->game.settings, sizeof(ctx->conf_saved)) == 0)) { return; }
 
-    ctx->conf_saved = ctx->game.settings;
-    ret = crosstalk_game_save_conf_wr(&ctx->game.settings, ctx->conf_path, ctx->save_io_buff);
+    ret = crosstalk_game_save_conf_wr(&ctx->game.settings, ctx->onboard, ctx->conf_path, ctx->save_io_buff);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK))
     {
+        ctx->conf_retry_at = ctx->time + CROSSTALK_CONF_RETRY_MS;
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: conf write failed; path: %s; err: %u32", ctx->conf_path, ret);
         return;
     }
 
+    ctx->conf_saved = ctx->game.settings;
+    ctx->onboard_saved = ctx->onboard;
     ctx->conf_on = LDG_TRUTH_TRUE;
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: conf written; path: %s", ctx->conf_path);
 }
@@ -1253,78 +1225,6 @@ static uint32_t crosstalk_extras_play(crosstalk_ctx_t *ctx, uint32_t row)
     return LDG_ERR_AOK;
 }
 
-static uint32_t crosstalk_ident_path_resolve(char *out, uint64_t out_size)
-{
-    char log_path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
-    char dir[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
-    uint32_t ret = 0;
-
-    ret = crosstalk_core_log_path_resolve(log_path, (uint64_t)sizeof(log_path));
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    ret = ldg_io_path_parent_get(log_path, dir, (uint64_t)sizeof(dir));
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    return ldg_io_path_join(dir, CROSSTALK_CORE_IDENT_FILE, out, out_size);
-}
-
-static uint32_t crosstalk_ident_cache_ld(crosstalk_ctx_t *ctx)
-{
-    char path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
-    ldg_io_file_t *file = 0x0;
-    uint64_t rd = 0;
-    uint32_t ret = 0;
-
-    ctx->ident_cunt = 0;
-
-    ret = crosstalk_ident_path_resolve(path, (uint64_t)sizeof(path));
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    if (ldg_io_path_exists_is(path) != LDG_TRUTH_TRUE) { return LDG_ERR_EMPTY; }
-
-    ret = ldg_io_file_open(path, LDG_IO_RD_ONLY, CROSSTALK_CORE_IDENT_MODE, &file);
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    ret = ldg_io_file_rd(file, &ctx->ident[0], (uint64_t)sizeof(ctx->ident), &rd);
-
-    if (ldg_io_file_close(file) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: ident cache close failed"); }
-
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    ctx->ident_cunt = (uint32_t)(rd / sizeof(crosstalk_net_wire_ident_t));
-    if (ctx->ident_cunt > (uint32_t)CROSSTALK_CORE_IDENT_CAP) { ctx->ident_cunt = (uint32_t)CROSSTALK_CORE_IDENT_CAP; }
-
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: ident cache loaded; cunt: %u32", ctx->ident_cunt);
-
-    return LDG_ERR_AOK;
-}
-
-static uint32_t crosstalk_ident_cache_wr(crosstalk_ctx_t *ctx)
-{
-    char path[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
-    ldg_io_file_t *file = 0x0;
-    uint64_t wrote = 0;
-    uint32_t ret = 0;
-
-    if (ctx->ident_cunt == 0) { return LDG_ERR_EMPTY; }
-
-    ret = crosstalk_ident_path_resolve(path, (uint64_t)sizeof(path));
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    ret = ldg_io_file_open(path, LDG_IO_WR_ONLY | LDG_IO_CREATE | LDG_IO_TRUNCATE, CROSSTALK_CORE_IDENT_MODE, &file);
-    if (ret != LDG_ERR_AOK) { return ret; }
-
-    ret = ldg_io_file_wr(file, &ctx->ident[0], (uint64_t)ctx->ident_cunt * sizeof(crosstalk_net_wire_ident_t), &wrote);
-
-    if (ldg_io_file_close(file) != LDG_ERR_AOK)
-    {
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: ident cache close failed");
-        if (ret == LDG_ERR_AOK) { ret = LDG_ERR_IO_CLOSE; }
-    }
-
-    return ret;
-}
-
 uint32_t crosstalk_core_runtime_path_resolve(const char *file, char *out, uint64_t out_size)
 {
     char next[LDG_IO_PATH_MAX] = LDG_ARR_ZERO_INIT;
@@ -1653,19 +1553,6 @@ static uint32_t ld_begin(crosstalk_ctx_t *ctx, crosstalk_game_ld_kind_t kind, cr
     return LDG_ERR_AOK;
 }
 
-static void crosstalk_discord_settings_apply(crosstalk_ctx_t *ctx)
-{
-    if (ctx->discord_live != LDG_TRUTH_TRUE) { return; }
-
-    crosstalk_net_discord_en_set(&ctx->discord, ctx->game.settings.discord_on);
-    crosstalk_net_discord_presence_on_set(&ctx->discord, ctx->game.settings.discord_presence_on);
-    crosstalk_net_discord_voice_self_mute_set(&ctx->discord, ctx->game.settings.discord_self_mute);
-    crosstalk_net_discord_voice_self_deaf_set(&ctx->discord, ctx->game.settings.discord_self_deaf);
-    crosstalk_net_discord_voice_vol_in_set(&ctx->discord, ctx->game.settings.discord_vol_in);
-    crosstalk_net_discord_voice_vol_out_set(&ctx->discord, ctx->game.settings.discord_vol_out);
-    crosstalk_net_discord_voice_on_set(&ctx->discord, ctx->game.settings.discord_voice_on);
-}
-
 static void settings_apply(crosstalk_ctx_t *ctx)
 {
     uint32_t ret = 0;
@@ -1821,6 +1708,18 @@ static uint32_t crosstalk_guide_tgt_open_cb(void *user, uint64_t win_id)
     }
 
     return LDG_ERR_NOT_FOUND;
+}
+
+static void crosstalk_guide_complete_cb(void *user, const char *name)
+{
+    crosstalk_ctx_t *ctx = (crosstalk_ctx_t *)user;
+
+    if (LDG_UNLIKELY(ctx == 0x0 || name == 0x0)) { return; }
+
+    if (strcmp(name, CROSSTALK_CORE_GUIDE_TOUR_NAME) != 0) { return; }
+
+    ctx->onboard |= CROSSTALK_GAME_SAVE_ONBOARD_TOUR;
+    conf_sync(ctx);
 }
 
 static uint8_t crosstalk_guide_done_cb(void *user, uint64_t done_id)
@@ -2251,13 +2150,13 @@ static uint32_t crosstalk_guides_reg(crosstalk_ctx_t *ctx)
         { "Pipeview", "The pipeline view can be used to visualize and diagnose core pipelining issues. It displays pipelines based on their stage signals. `pipeview <stage_signal> <another_stage_signal> ...;` inserts stage signals into pipeview.", 0x0, 0x0, (uint64_t)CROSSTALK_EDA_UI_PIPEVIEW_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
         { "Brainomatic", "The Brain'o'Matic is a helper window used to show a persistent banner with ISA details. Currently, it only shows architectural details of the DANGCSA/DANGXA architecture, which is native to the ecosystem of Crosstalk.", 0x0, 0x0, (uint64_t)CROSSTALK_EDA_UI_BRAINOMATIC_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
         { "Chat", "Chat windows are closed using ESC while focused. Re-opening a chat window requires going through the social hub, the same way as such a chat window was initially opened.", 0x0, 0x0, (uint64_t)CROSSTALK_GAME_CHAT_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
-        { "Friends", "`^ShiftH`, or `<C-S-h>`, opens the social hub. Here, Steam and Discord friend lists (Discord if connected in the in-editor settings, accessible via the pause menu) can be seen, with an option to open a chat by pressing S or D + the index of the friend, for Steam and Discord, respectively.", 0x0, 0x0, (uint64_t)CROSSTALK_GAME_HUB_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
+        { "Friends", "`^ShiftH`, or `<C-S-h>`, opens the social hub. The hub lists Steam friends. Pressing S followed by a friend index opens the chat.", 0x0, 0x0, (uint64_t)CROSSTALK_GAME_HUB_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
         { "Guide", "Hey, that's me!! The guide can be invoked by issuing `guide tour;` at any time while in an editor.", 0x0, 0x0, (uint64_t)CROSSTALK_UI_GUIDE_WINDOW_ID, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
         { "Windows", "Most windows can be toggled by invoking their codename without any arguments, such as `memview;`. Windows have fixed indices that can be used to address them using `^<idx>`. Double-digit indices work as well, assuming they're both pressed within 150ms of each other. `^TAB` switches between the two most recently focused windows. `^Shift+TAB` cycles a window's tabs.", 0x0, 0x0, (uint64_t)UINT64_MAX, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT },
         { "Demo projects", "You can now load one of two demo projects. The first one is a very simple SystemVerilog CPU core that puts most of the default windows that you can see to use. While focused on this Guide window, pressing `1` will load this first demo. The second demo is the DANGCSA/DANGXA emulator running DANGLING, which is this ecosystem's custom ISA + CPU design. Pressing `2` will load that instead.", 0x0, 0x0, (uint64_t)UINT64_MAX, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_DEMO_PICK_CUNT, LDG_ARR_ZERO_INIT },
         { "Exiting", "Pressing `ShiftESC` or `<S-Esc>` opens the pause menu. Besides being able to quit the game through it, settings are also available there. `^S` (`<C-s>`) saves the current design within the current editor on the project level, which should be done prior to exiting; progress will otherwise be lost. However, saving a design that way doesn't store any state that exists within a simulation or an emulation. The guide can be closed with the cmdline cmd `guide close;`.", 0x0, 0x0, (uint64_t)UINT64_MAX, (uint64_t)UINT64_MAX, CROSSTALK_CORE_GUIDE_PICK_CUNT_NONE, LDG_ARR_ZERO_INIT }
     };
-    static const crosstalk_ui_guide_t tour = { "tour", tour_step, (uint32_t)(sizeof(tour_step) / sizeof(tour_step[0])), LDG_ARR_ZERO_INIT };
+    static const crosstalk_ui_guide_t tour = { CROSSTALK_CORE_GUIDE_TOUR_NAME, tour_step, (uint32_t)(sizeof(tour_step) / sizeof(tour_step[0])), LDG_ARR_ZERO_INIT };
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
@@ -2458,7 +2357,7 @@ static uint32_t crosstalk_layout_default_apply(crosstalk_ctx_t *ctx, uint8_t tou
         wins[at].win->open = LDG_TRUTH_FALSE;
     }
 
-    if (tour_en == LDG_TRUTH_TRUE && (ctx->game.ld.kind == CROSSTALK_LD_BARE || ctx->game.ld.kind == CROSSTALK_LD_NEW)) { if (crosstalk_ui_guide_at_start(&ctx->guide, (uint32_t)CROSSTALK_CORE_GUIDE_TOUR_IDX) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "guide tour start failed"); }
+    if (tour_en == LDG_TRUTH_TRUE && (ctx->onboard & CROSSTALK_GAME_SAVE_ONBOARD_TOUR) == 0 && (ctx->game.ld.kind == CROSSTALK_LD_BARE || ctx->game.ld.kind == CROSSTALK_LD_NEW)) { if (crosstalk_ui_guide_at_start(&ctx->guide, (uint32_t)CROSSTALK_CORE_GUIDE_TOUR_IDX) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "guide tour start failed"); }
         else { crosstalk_guide_fit(ctx); } }
 
     if (ctx->editor_kind != (uint8_t)CROSSTALK_CORE_NEWPROJECT_KIND_RTL)
@@ -2688,6 +2587,8 @@ static uint32_t crosstalk_layout_sect_restore(crosstalk_ctx_t *ctx)
         memcpy(&frac[0], buff + off, sizeof(frac));
         off = off + (uint32_t)sizeof(frac);
         open = buff[off];
+        if (id == (uint64_t)CROSSTALK_UI_GUIDE_WINDOW_ID && (ctx->onboard & CROSSTALK_GAME_SAVE_ONBOARD_TOUR) != 0) { open = LDG_TRUTH_FALSE; }
+
         off = off + (uint32_t)sizeof(uint8_t);
 
         for (win_at = 0; win_at < win_cunt; win_at++)
@@ -3082,15 +2983,7 @@ static void settings_default_fill(crosstalk_game_settings_t *settings)
     settings->ssr_on = LDG_TRUTH_FALSE;
     settings->sharp_on = LDG_TRUTH_TRUE;
     settings->grain_on = LDG_TRUTH_FALSE;
-    settings->discord_vol_in = CROSSTALK_NET_DISCORD_VOL_DEFAULT_PCT;
-    settings->discord_vol_out = CROSSTALK_NET_DISCORD_VOL_DEFAULT_PCT;
-    settings->discord_on = LDG_TRUTH_TRUE;
-    settings->discord_presence_on = LDG_TRUTH_TRUE;
     settings->music_src = (uint8_t)CROSSTALK_GAME_MUSIC_SRC_NATIVE;
-    settings->music_presence_on = LDG_TRUTH_TRUE;
-    settings->discord_voice_on = LDG_TRUTH_TRUE;
-    settings->discord_self_mute = LDG_TRUTH_FALSE;
-    settings->discord_self_deaf = LDG_TRUTH_FALSE;
     settings->focus_pause_on = LDG_TRUTH_FALSE;
     settings->aa_mode = CROSSTALK_GAME_AA_MODE_TAA;
 
@@ -3133,7 +3026,7 @@ static void crosstalk_peer_state_apply(crosstalk_ctx_t *ctx, const crosstalk_net
         return;
     }
 
-    if (ctx->peer_state_cunt >= CROSSTALK_CORE_IDENT_CAP) { return; }
+    if (ctx->peer_state_cunt >= CROSSTALK_CORE_PEER_STATE_CAP) { return; }
 
     ctx->peer_state[ctx->peer_state_cunt] = *in;
     ctx->peer_state_cunt++;
@@ -9316,6 +9209,23 @@ static void crosstalk_serial_list_log(crosstalk_ctx_t *ctx)
     toast_push(ctx, CROSSTALK_CORE_SERIAL_LISTED_TEXT);
 }
 
+static uint32_t crosstalk_sys_notice_publish(crosstalk_ctx_t *ctx, const char *title, const char *body)
+{
+    uint64_t id = 0;
+    uint32_t ret = 0;
+
+    if (ctx->notify_id)
+    {
+        ret = ldg_sys_notify_replace(ctx->notify_id, title, body, LDG_SYS_NOTIFY_LEVEL_LOW);
+        if (ret != LDG_ERR_NOT_FOUND && ret != LDG_ERR_IO_WR) { return ret; }
+    }
+
+    ret = ldg_sys_notify(title, body, LDG_SYS_NOTIFY_LEVEL_LOW, &id);
+    if (ret == LDG_ERR_AOK) { ctx->notify_id = id; }
+
+    return ret;
+}
+
 static void crosstalk_notice_raise(crosstalk_ctx_t *ctx, const char *title, const char *body)
 {
     uint32_t ret = 0;
@@ -9328,7 +9238,7 @@ static void crosstalk_notice_raise(crosstalk_ctx_t *ctx, const char *title, cons
         return;
     }
 
-    ret = ldg_sys_notify(title, body, LDG_SYS_NOTIFY_LEVEL_LOW);
+    ret = crosstalk_sys_notice_publish(ctx, title, body);
     if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "crosstalk: notify failed; err: %u32", ret); }
 }
 
@@ -9376,7 +9286,7 @@ static void crosstalk_water_tick(crosstalk_ctx_t *ctx)
 
     toast_push(ctx, CROSSTALK_CORE_WATER_TEXT);
 
-    if (ldg_sys_notify(CROSSTALK_CORE_NOTIFY_TITLE_SESH, CROSSTALK_CORE_WATER_TEXT, LDG_SYS_NOTIFY_LEVEL_LOW) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "water: system notify failed"); }
+    if (crosstalk_sys_notice_publish(ctx, CROSSTALK_CORE_NOTIFY_TITLE_SESH, CROSSTALK_CORE_WATER_TEXT) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "water: system notify failed"); }
 
     if (crosstalk_core_cmdline_out_push(&ctx->cmdline, CROSSTALK_CORE_WATER_TEXT) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "water: cmdline push failed"); }
 
@@ -9760,13 +9670,6 @@ static void crosstalk_auto_host_tick(crosstalk_ctx_t *ctx)
     }
 }
 
-static uint64_t crosstalk_credit_discord_get(const crosstalk_ctx_t *ctx, uint64_t steam_id)
-{
-    for (uint32_t idx = 0; idx < ctx->ident_cunt && idx < (uint32_t)CROSSTALK_CORE_IDENT_CAP; idx++) { if (ctx->ident[idx].steam_id == steam_id) { return ctx->ident[idx].discord_id; } }
-
-    return CROSSTALK_CORE_CREDIT_DISCORD_UNKNOWN;
-}
-
 static void crosstalk_credit_visit_sync(crosstalk_ctx_t *ctx)
 {
     uint8_t srv = LDG_TRUTH_FALSE;
@@ -9849,7 +9752,7 @@ static void crosstalk_credit_time_tick(crosstalk_ctx_t *ctx)
     {
         if (crosstalk_persona_resolve(ctx, local_id, persona, (uint64_t)sizeof(persona)) != LDG_ERR_AOK) { persona[0] = LDG_STR_TERM; }
 
-        ret = crosstalk_game_credit_time_cum(&ctx->game.credit, local_id, persona, crosstalk_net_discord_user_id_get(&ctx->discord), elapsed, elapsed);
+        ret = crosstalk_game_credit_time_cum(&ctx->game.credit, local_id, persona, elapsed, elapsed);
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_FULL) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "credit: owner time cum rejected; err: %u32", ret); }
     }
 
@@ -9862,7 +9765,7 @@ static void crosstalk_credit_time_tick(crosstalk_ctx_t *ctx)
         persona[0] = LDG_STR_TERM;
         if (crosstalk_persona_resolve(ctx, steam_id, persona, (uint64_t)sizeof(persona)) != LDG_ERR_AOK) { persona[0] = LDG_STR_TERM; }
 
-        ret = crosstalk_game_credit_time_cum(&ctx->game.credit, steam_id, persona, crosstalk_credit_discord_get(ctx, steam_id), elapsed, elapsed);
+        ret = crosstalk_game_credit_time_cum(&ctx->game.credit, steam_id, persona, elapsed, elapsed);
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_FULL) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "credit: viewer time cum rejected; steam: %u64; err: %u32", steam_id, ret); }
     }
 }
@@ -10003,40 +9906,6 @@ static void sesh_data_cb(crosstalk_net_libresteam_ctx_t *net, uint32_t conn_id, 
         memcpy(&peer_in, payload, sizeof(peer_in));
         peer_in.steam_id = hdr.sender;
         crosstalk_peer_state_apply(ctx, &peer_in);
-    }
-
-    if (hdr.kind == CROSSTALK_NET_WIRE_KIND_IDENT && hdr.len == sizeof(crosstalk_net_wire_ident_t))
-    {
-        crosstalk_net_wire_ident_t theirs = LDG_STRUCT_ZERO_INIT;
-        uint32_t slot = UINT32_MAX;
-
-        memcpy(&theirs, payload, sizeof(theirs));
-
-        if (theirs.steam_id != 0)
-        {
-            for (uint32_t idx = 0; idx < ctx->ident_cunt; idx++) { if (ctx->ident[idx].steam_id == theirs.steam_id) { slot = idx; } }
-
-            if (slot == UINT32_MAX && ctx->ident_cunt < (uint32_t)CROSSTALK_CORE_IDENT_CAP)
-            {
-                slot = ctx->ident_cunt;
-                ctx->ident_cunt++;
-            }
-
-            if (slot != UINT32_MAX)
-            {
-                uint8_t learned = (uint8_t)((ctx->ident[slot].discord_id != theirs.discord_id && theirs.discord_id != 0) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE);
-
-                ctx->ident[slot] = theirs;
-                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "net: ident; steam: %u64; discord: %u64", theirs.steam_id, theirs.discord_id);
-
-                if (learned == LDG_TRUTH_TRUE)
-                {
-                    ret = crosstalk_ident_cache_wr(ctx);
-
-                    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: ident cache saved; steam: %u64; err: %u32", theirs.steam_id, ret);
-                }
-            }
-        }
     }
 
     if (hdr.kind == CROSSTALK_NET_WIRE_KIND_SNAPSHOT_REQ && net->mode == CROSSTALK_NET_LIBRESTEAM_MODE_SRV)
@@ -13658,13 +13527,6 @@ static void crosstalk_verb_focus(crosstalk_ctx_t *ctx, const char *arg)
     }
     else { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "focus: steam skipped; not connected"); }
 
-    if (ctx->discord_live == LDG_TRUTH_TRUE)
-    {
-        ret = crosstalk_net_discord_dnd_set(&ctx->discord, on);
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "focus: discord status; dnd: %u32; err: %u32", (uint32_t)on, ret);
-    }
-    else { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "focus: discord skipped; not connected"); }
-
     toast_push(ctx, on == LDG_TRUTH_TRUE ? "focus on" : "focus off");
 }
 
@@ -14431,9 +14293,9 @@ static uint32_t crosstalk_script_verb_tbl_get(const crosstalk_script_verb_t **ou
         { "hcf", 0x0, 0x0, crosstalk_verb_hcf, 0x0, 0x0 },
         { "hostmem", 0x0, CROSSTALK_CORE_VERB_HOSTMEM_ARG_MAX, crosstalk_verb_hostmem, "hostmem [dump]; log LDG heap totals; dump lists live allocations", "dump" },
         { "calc", 0x0, 0x0, crosstalk_verb_calc, "calc; toggle the hex and binary calculator", 0x0 },
-        { "focus", 0x0, 0x0, crosstalk_verb_focus, "focus; toggle focus: Steam away, Discord do not disturb", 0x0 },
+        { "focus", 0x0, 0x0, crosstalk_verb_focus, "focus; toggle focus: Steam away", 0x0 },
         { "water", 0x0, CROSSTALK_CORE_VERB_WATER_ARG_MAX, crosstalk_verb_water, "water [min|off]; water reminder every min minutes; bare water reports", "off" },
-        { "transponder", 0x0, CROSSTALK_CORE_VERB_TRANSPONDER_ARG_MAX, crosstalk_verb_transponder, "transponder [off]; rich presence on Steam and Discord; off shows only that the transponder is off", "off" },
+        { "transponder", 0x0, CROSSTALK_CORE_VERB_TRANSPONDER_ARG_MAX, crosstalk_verb_transponder, "transponder [off]; rich presence on Steam; off shows only that the transponder is off", "off" },
         { "regs", 0x0, 0x0, crosstalk_verb_regs, "regs; toggle the live register window", 0x0 },
         { "guide", 0x0, CROSSTALK_CORE_VERB_GUIDE_ARG_MAX, crosstalk_verb_guide, "guide [name|next|back|show|close]; step through a guide; show me opens and flashes the window a step points at; bare guide lists names", "@guide|next|back|show|close" },
         { "brainomatic", 0x0, 0x0, crosstalk_verb_brainomatic, "brainomatic; toggle the ISA cheat sheet", 0x0 },
@@ -16045,7 +15907,7 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ret = crosstalk_ui_guide_init(&ctx->guide);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "guide init failed"); }
 
-    ret = crosstalk_ui_guide_bind(&ctx->guide, &ctx->win_nav, crosstalk_guide_tgt_open_cb, crosstalk_guide_done_cb, ctx);
+    ret = crosstalk_ui_guide_bind(&ctx->guide, &ctx->win_nav, crosstalk_guide_tgt_open_cb, crosstalk_guide_done_cb, crosstalk_guide_complete_cb, ctx);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "guide bind failed"); }
 
     ret = crosstalk_guides_reg(ctx);
@@ -16223,9 +16085,6 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
     ret = crosstalk_eda_clk_init(&ctx->eda.clk, (uint64_t)CROSSTALK_EDA_CLK_STEP_HZ_DEFAULT);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "clk init failed"); }
 
-    ret = crosstalk_ident_cache_ld(ctx);
-    if (ret != LDG_ERR_AOK && ret != LDG_ERR_EMPTY) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: ident cache load failed; err: %u32", ret); }
-
     ret = crosstalk_game_totals_init(&ctx->game.totals);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "totals init failed"); }
 
@@ -16327,24 +16186,6 @@ uint32_t crosstalk_core_create(crosstalk_ctx_t **out)
 
     ret = crosstalk_eda_ic_fpga_cycle_cb_set(&ctx->eda.fpga, crosstalk_eda_io_serial_fwd_cycle_cb, &ctx->eda.serial);
     ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: fwd cycle hook; err: %u32", ret);
-
-    ret = crosstalk_net_discord_init(&ctx->discord, CROSSTALK_NET_DISCORD_APP_ID, ctx->app_id);
-    ctx->discord_live = (uint8_t)(ret == LDG_ERR_AOK ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_DEBUG : LDG_LOGGING_LVL_WARN, "crosstalk: create discord_init; err: %u32", ret);
-
-    if (ctx->discord_live == LDG_TRUTH_TRUE && ctx->game.settings.discord_ask_done != LDG_TRUTH_TRUE && ctx->game.settings.discord_link_on != LDG_TRUTH_TRUE && crosstalk_net_discord_linked_is(&ctx->discord) != LDG_TRUTH_TRUE)
-    {
-        ctx->discord_ask_due = crosstalk_discord_client_running_is() == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: client scan; running: %u32", (uint32_t)ctx->discord_ask_due);
-    }
-
-    if (ctx->discord_live == LDG_TRUTH_TRUE)
-    {
-        crosstalk_discord_settings_apply(ctx);
-
-        ret = crosstalk_net_presence_reg(&ctx->presence, &ctx->discord, crosstalk_net_discord_presence_push);
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_DEBUG : LDG_LOGGING_LVL_WARN, "crosstalk: presence reg; backend: discord; err: %u32", ret);
-    }
 
     ctx->net_cb.on_data = sesh_data_cb;
     ctx->net_cb.on_dc = sesh_dc_cb;
@@ -17143,14 +16984,7 @@ static uint32_t crosstalk_menu_key_isr(crosstalk_ctx_t *ctx, const ldg_term_key_
 
     crosstalk_menu_nav_sync(ctx);
 
-    if (ctx->settings_open != LDG_TRUTH_FALSE)
-    {
-        uint8_t linked = crosstalk_net_discord_linked_is(&ctx->discord) == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
-
-        if (crosstalk_net_discord_auth_get(&ctx->discord) == CROSSTALK_NET_DISCORD_AUTH_PENDING) { linked = LDG_TRUTH_TRUE; }
-
-        return crosstalk_game_settings_menu_key_isr(&ctx->settings_menu, &ctx->game.settings, linked, irq, consumed);
-    }
+    if (ctx->settings_open != LDG_TRUTH_FALSE) { return crosstalk_game_settings_menu_key_isr(&ctx->settings_menu, &ctx->game.settings, irq, consumed); }
 
     if (ctx->game.screen == CROSSTALK_GAME_SCREEN_EDITOR)
     {
@@ -17286,7 +17120,6 @@ static uint32_t crosstalk_global_key_isr(crosstalk_ctx_t *ctx, const ldg_term_ke
         ctx->key_esc = LDG_TRUTH_TRUE;
         ctx->key_esc_shift = crosstalk_game_settings_keybind_match_is(binds, (uint32_t)CROSSTALK_GAME_KEYBIND_PAUSE, irq) == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
     }
-    else if (crosstalk_game_settings_keybind_match_is(binds, (uint32_t)CROSSTALK_GAME_KEYBIND_INVITE, irq) == LDG_TRUTH_TRUE) { ctx->key_invite = LDG_TRUTH_TRUE; }
     else if (crosstalk_game_settings_keybind_match_is(binds, (uint32_t)CROSSTALK_GAME_KEYBIND_SAVE, irq) == LDG_TRUTH_TRUE) { ctx->key_save = LDG_TRUTH_TRUE; }
     else if (crosstalk_game_settings_keybind_match_is(binds, (uint32_t)CROSSTALK_GAME_KEYBIND_OPEN, irq) == LDG_TRUTH_TRUE) { ctx->key_open = LDG_TRUTH_TRUE; }
     else { return LDG_ERR_AOK; }
@@ -17355,35 +17188,16 @@ static uint8_t crosstalk_steam_reach_get(const crosstalk_net_libresteam_friend_t
     return reach;
 }
 
-static uint8_t crosstalk_discord_reach_get(const crosstalk_net_discord_contact_t *contact)
-{
-    uint8_t reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_OFFLINE;
-
-    if (contact->status == (uint32_t)CROSSTALK_NET_DISCORD_STATUS_ONLINE || contact->status == (uint32_t)CROSSTALK_NET_DISCORD_STATUS_STREAMING) { reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_ONLINE; }
-    else if (contact->status == (uint32_t)CROSSTALK_NET_DISCORD_STATUS_IDLE || contact->status == (uint32_t)CROSSTALK_NET_DISCORD_STATUS_DND) { reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_AWAY; }
-
-    if (contact->activity == (uint8_t)CROSSTALK_NET_DISCORD_ACTIVITY_PLAYING && contact->ours == LDG_TRUTH_FALSE) { reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_OTHER_GAME; }
-
-    if (contact->ours == LDG_TRUTH_TRUE) { reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_IN_GAME; }
-
-    if (contact->kind == (uint8_t)CROSSTALK_NET_DISCORD_CONTACT_KIND_LOBBY) { reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_IN_GAME; }
-
-    return reach;
-}
-
 static uint32_t crosstalk_friend_online_draw(crosstalk_ctx_t *ctx, ldg_term_render_t *render, uint32_t edge, uint32_t row, uint32_t fg_rgba, uint32_t sep_rgba, uint32_t bg_rgba)
 {
     char steam[CROSSTALK_STATUSLINE_FRIEND_CUNT_CAP] = LDG_ARR_ZERO_INIT;
-    char discord[CROSSTALK_STATUSLINE_FRIEND_CUNT_CAP] = LDG_ARR_ZERO_INIT;
     char line[CROSSTALK_STATUSLINE_FRIEND_LINE_CAP] = LDG_ARR_ZERO_INIT;
-    char discord_line[CROSSTALK_STATUSLINE_FRIEND_LINE_CAP] = LDG_ARR_ZERO_INIT;
     const char *piece[CROSSTALK_STATUSLINE_FRIEND_PIECE_CUNT] = LDG_ARR_ZERO_INIT;
     uint64_t fmt_len = 0;
     uint64_t len = 0;
     uint64_t width = 0;
     uint32_t col = 0;
     uint32_t steam_cunt = 0;
-    uint32_t discord_cunt = 0;
     uint32_t total = 0;
     uint32_t idx = 0;
     uint32_t drawn = 0;
@@ -17408,33 +17222,10 @@ static uint32_t crosstalk_friend_online_draw(crosstalk_ctx_t *ctx, ldg_term_rend
 
     if (ret != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
 
-    if (ctx->discord_live == LDG_TRUTH_TRUE && crosstalk_net_discord_linked_is(&ctx->discord) == LDG_TRUTH_TRUE)
-    {
-        total = crosstalk_net_discord_contact_cunt_get(&ctx->discord);
-
-        for (idx = 0; idx < total; idx++)
-        {
-            const crosstalk_net_discord_contact_t *contact = crosstalk_net_discord_contact_get(&ctx->discord, idx);
-
-            if (contact == 0x0 || contact->kind != (uint8_t)CROSSTALK_NET_DISCORD_CONTACT_KIND_FRIEND) { continue; }
-
-            if (crosstalk_discord_reach_get(contact) != (uint8_t)CROSSTALK_GAME_HUB_REACH_OFFLINE) { discord_cunt++; }
-        }
-
-        ret = ldg_str_fmt(discord, (uint64_t)sizeof(discord), &fmt_len, "%u32", discord_cunt);
-    }
-    else { ret = ldg_str_fmt(discord, (uint64_t)sizeof(discord), &fmt_len, "%.3s", CROSSTALK_STATUSLINE_FRIEND_NA_TEXT); }
-
-    if (ret != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
-
     if (ldg_str_fmt(line, (uint64_t)sizeof(line), &fmt_len, CROSSTALK_STATUSLINE_FRIEND_STEAM_FMT, steam) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
-
-    if (ldg_str_fmt(discord_line, (uint64_t)sizeof(discord_line), &fmt_len, CROSSTALK_STATUSLINE_FRIEND_DISCORD_FMT, discord) != LDG_ERR_AOK) { return LDG_ERR_STR_FMT; }
 
     piece[CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM] = line;
     piece[CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM_SEP] = CROSSTALK_STATUSLINE_SEP;
-    piece[CROSSTALK_STATUSLINE_FRIEND_PIECE_DISCORD] = discord_line;
-    piece[CROSSTALK_STATUSLINE_FRIEND_PIECE_DISCORD_SEP] = CROSSTALK_STATUSLINE_SEP;
 
     for (idx = 0; idx < (uint32_t)CROSSTALK_STATUSLINE_FRIEND_PIECE_CUNT; idx++)
     {
@@ -17450,7 +17241,7 @@ static uint32_t crosstalk_friend_online_draw(crosstalk_ctx_t *ctx, ldg_term_rend
 
     for (idx = 0; idx < (uint32_t)CROSSTALK_STATUSLINE_FRIEND_PIECE_CUNT; idx++)
     {
-        ret = crosstalk_text_clip_put(render, col, row, edge - col, piece[idx], (idx == (uint32_t)CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM_SEP || idx == (uint32_t)CROSSTALK_STATUSLINE_FRIEND_PIECE_DISCORD_SEP) ? sep_rgba : fg_rgba, bg_rgba, &drawn);
+        ret = crosstalk_text_clip_put(render, col, row, edge - col, piece[idx], idx == (uint32_t)CROSSTALK_STATUSLINE_FRIEND_PIECE_STEAM_SEP ? sep_rgba : fg_rgba, bg_rgba, &drawn);
         if (ret != LDG_ERR_AOK) { return ret; }
 
         col = col + drawn;
@@ -17536,90 +17327,6 @@ static uint32_t crosstalk_term_frame_begin(crosstalk_ctx_t *ctx, ldg_term_render
 
     out_screen->col_cunt = (*out_render)->col_cunt;
     out_screen->row_cunt = (*out_render)->row_cunt;
-
-    return LDG_ERR_AOK;
-}
-
-static void crosstalk_discord_link_do(crosstalk_ctx_t *ctx)
-{
-    uint32_t ret = 0;
-
-    if (crosstalk_net_discord_linked_is(&ctx->discord) == LDG_TRUTH_TRUE)
-    {
-        ctx->game.settings.discord_link_on = LDG_TRUTH_TRUE;
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: link switch ignored; already linked");
-        toast_push(ctx, "the Discord account is already linked");
-        return;
-    }
-
-    ret = crosstalk_net_discord_auth_restore(&ctx->discord);
-    if (ret == LDG_ERR_AOK)
-    {
-        ctx->game.settings.discord_link_on = LDG_TRUTH_TRUE;
-        ctx->discord_restore_req = LDG_TRUTH_TRUE;
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: link switch used stored token");
-        toast_push(ctx, "restoring the Discord account");
-        return;
-    }
-
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: no stored token; authorizing; err: %u32", ret);
-    ret = crosstalk_net_discord_auth_link_local(&ctx->discord);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: account link req; err: %u32", ret);
-
-    if (ret == LDG_ERR_AOK)
-    {
-        ctx->game.settings.discord_link_on = LDG_TRUTH_TRUE;
-        toast_push(ctx, "check Discord to approve the link");
-    }
-    else { toast_push(ctx, "Discord link unavailable right now"); }
-}
-
-static void crosstalk_discord_ask_tick(crosstalk_ctx_t *ctx)
-{
-    if (ctx->discord_ask_due != LDG_TRUTH_TRUE || ctx->game.screen != CROSSTALK_GAME_SCREEN_MENU || ctx->game.ld_active != 0) { return; }
-
-    ctx->discord_ask_due = LDG_TRUTH_FALSE;
-    ctx->discord_ask_open = LDG_TRUTH_TRUE;
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: connect offer shown");
-}
-
-static uint32_t crosstalk_discord_ask_draw(crosstalk_ctx_t *ctx, ldg_term_render_t *render, const ldg_term_rect_t *screen)
-{
-    const char *line[CROSSTALK_CORE_DISCORD_ASK_LINE_CUNT] = LDG_ARR_ZERO_INIT;
-
-    if (LDG_UNLIKELY(ctx == 0x0 || render == 0x0 || screen == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    if (ctx->discord_ask_open != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
-
-    line[CROSSTALK_CORE_DISCORD_ASK_LINE_INTRO] = CROSSTALK_CORE_DISCORD_ASK_INTRO_TEXT;
-    line[CROSSTALK_CORE_DISCORD_ASK_LINE_GAIN] = CROSSTALK_CORE_DISCORD_ASK_GAIN_TEXT;
-    line[CROSSTALK_CORE_DISCORD_ASK_LINE_KEYS] = CROSSTALK_CORE_DISCORD_ASK_KEYS_TEXT;
-
-    return crosstalk_ui_window_modal_draw(render, screen, CROSSTALK_CORE_DISCORD_ASK_TITLE, line, (uint32_t)CROSSTALK_CORE_DISCORD_ASK_LINE_CUNT);
-}
-
-static uint32_t crosstalk_discord_ask_key_isr(crosstalk_ctx_t *ctx, const ldg_term_key_event_t *irq, uint8_t *consumed)
-{
-    uint8_t allow = LDG_TRUTH_FALSE;
-
-    if (LDG_UNLIKELY(ctx == 0x0 || irq == 0x0 || consumed == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
-
-    *consumed = LDG_TRUTH_FALSE;
-
-    if (ctx->discord_ask_open != LDG_TRUTH_TRUE) { return LDG_ERR_AOK; }
-
-    *consumed = LDG_TRUTH_TRUE;
-
-    if (irq->kind != (uint8_t)LDG_TERM_KEY_KIND_PRESS) { return LDG_ERR_AOK; }
-
-    if (irq->codepoint == (uint32_t)'y' || irq->codepoint == (uint32_t)'Y') { allow = LDG_TRUTH_TRUE; }
-    else if (irq->key != (uint8_t)LDG_TERM_KEY_ESCAPE && irq->codepoint != (uint32_t)'n' && irq->codepoint != (uint32_t)'N') { return LDG_ERR_AOK; }
-
-    ctx->discord_ask_open = LDG_TRUTH_FALSE;
-    ctx->game.settings.discord_ask_done = LDG_TRUTH_TRUE;
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: connect offer answered; allow: %u32", (uint32_t)allow);
-
-    if (allow == LDG_TRUTH_TRUE) { crosstalk_discord_link_do(ctx); }
 
     return LDG_ERR_AOK;
 }
@@ -17792,9 +17499,6 @@ static uint32_t crosstalk_core_irq_route(crosstalk_ctx_t *ctx, const ldg_term_ke
     }
 
     ret = crosstalk_join_ask_key_isr(ctx, irq, &consumed);
-    if (ret != LDG_ERR_AOK || consumed == LDG_TRUTH_TRUE) { return ret; }
-
-    ret = crosstalk_discord_ask_key_isr(ctx, irq, &consumed);
     if (ret != LDG_ERR_AOK || consumed == LDG_TRUTH_TRUE) { return ret; }
 
     ret = crosstalk_term_ask_key_isr(ctx, irq, &consumed);
@@ -17986,49 +17690,13 @@ uint32_t crosstalk_core_join_lobby_set(crosstalk_ctx_t *ctx, uint64_t lobby_id)
     return LDG_ERR_AOK;
 }
 
-static void crosstalk_discord_auth_sync(crosstalk_ctx_t *ctx)
-{
-    uint32_t ret = 0;
-
-    if (ctx->discord_restore_req != LDG_TRUTH_TRUE)
-    {
-        ctx->discord_restore_req = LDG_TRUTH_TRUE;
-        ret = crosstalk_net_discord_auth_restore(&ctx->discord);
-
-        if (ret == LDG_ERR_AOK)
-        {
-            ctx->discord_auth_req = LDG_TRUTH_TRUE;
-            ctx->game.settings.discord_link_on = LDG_TRUTH_TRUE;
-            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: session restore started");
-            return;
-        }
-
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "discord: no stored session; err: %u32", ret);
-        return;
-    }
-
-    if (ctx->discord_auth_req != LDG_TRUTH_TRUE) { return; }
-
-    if (crosstalk_net_discord_auth_get(&ctx->discord) != CROSSTALK_NET_DISCORD_AUTH_NONE) { return; }
-
-    if (crosstalk_net_discord_state_get(&ctx->discord) != CROSSTALK_NET_DISCORD_STATE_FAIL) { return; }
-
-    ctx->discord_auth_req = LDG_TRUTH_FALSE;
-
-    if (ctx->discord_relink_req == LDG_TRUTH_TRUE) { return; }
-
-    ctx->discord_relink_req = LDG_TRUTH_TRUE;
-    ret = crosstalk_net_discord_auth_link_local(&ctx->discord);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: stored session unusable; auto relink req; err: %u32", ret);
-}
-
-static uint32_t crosstalk_xoxo_slot_get(const crosstalk_ctx_t *ctx, uint8_t src, uint64_t user_id, uint32_t *out)
+static uint32_t crosstalk_xoxo_slot_get(const crosstalk_ctx_t *ctx, uint64_t user_id, uint32_t *out)
 {
     *out = UINT32_MAX;
 
     if (user_id == (uint64_t)CROSSTALK_CORE_XOXO_ID_NONE) { return LDG_ERR_NOT_FOUND; }
 
-    for (uint32_t slot = 0; slot < (uint32_t)CROSSTALK_GAME_SETTINGS_XOXO_CAP; slot++) { if (ctx->game.settings.xoxo_id[slot] == user_id && ctx->game.settings.xoxo_src[slot] == src)
+    for (uint32_t slot = 0; slot < (uint32_t)CROSSTALK_GAME_SETTINGS_XOXO_CAP; slot++) { if (ctx->game.settings.xoxo_id[slot] == user_id)
         {
             *out = slot;
             return LDG_ERR_AOK;
@@ -18038,23 +17706,23 @@ static uint32_t crosstalk_xoxo_slot_get(const crosstalk_ctx_t *ctx, uint8_t src,
     return LDG_ERR_NOT_FOUND;
 }
 
-static uint8_t crosstalk_xoxo_is(const crosstalk_ctx_t *ctx, uint8_t src, uint64_t user_id)
+static uint8_t crosstalk_xoxo_is(const crosstalk_ctx_t *ctx, uint64_t user_id)
 {
     uint32_t slot = UINT32_MAX;
 
-    return crosstalk_xoxo_slot_get(ctx, src, user_id, &slot) == LDG_ERR_AOK ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
+    return crosstalk_xoxo_slot_get(ctx, user_id, &slot) == LDG_ERR_AOK ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 }
 
-static void crosstalk_xoxo_toggle(crosstalk_ctx_t *ctx, uint8_t src, uint64_t user_id)
+static void crosstalk_xoxo_toggle(crosstalk_ctx_t *ctx, uint64_t user_id)
 {
     uint32_t slot = UINT32_MAX;
 
-    if (crosstalk_xoxo_slot_get(ctx, src, user_id, &slot) == LDG_ERR_AOK)
+    if (crosstalk_xoxo_slot_get(ctx, user_id, &slot) == LDG_ERR_AOK)
     {
         ctx->game.settings.xoxo_id[slot] = (uint64_t)CROSSTALK_CORE_XOXO_ID_NONE;
         ctx->xoxo_reach[slot] = (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN;
         ctx->hub_sync_next_ms = ldg_time_epoch_ms_get();
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: xoxo off; src: %u32; user: %u64", (uint32_t)src, user_id);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: xoxo off; user: %u64", user_id);
         return;
     }
 
@@ -18063,14 +17731,13 @@ static void crosstalk_xoxo_toggle(crosstalk_ctx_t *ctx, uint8_t src, uint64_t us
         if (ctx->game.settings.xoxo_id[slot] != (uint64_t)CROSSTALK_CORE_XOXO_ID_NONE) { continue; }
 
         ctx->game.settings.xoxo_id[slot] = user_id;
-        ctx->game.settings.xoxo_src[slot] = src;
         ctx->xoxo_reach[slot] = (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN;
         ctx->hub_sync_next_ms = ldg_time_epoch_ms_get();
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: xoxo on; src: %u32; user: %u64; slot: %u32", (uint32_t)src, user_id, slot);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: xoxo on; user: %u64; slot: %u32", user_id, slot);
         return;
     }
 
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub: xoxo full; src: %u32; user: %u64", (uint32_t)src, user_id);
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub: xoxo full; user: %u64", user_id);
     toast_push(ctx, CROSSTALK_CORE_XOXO_FULL_TEXT);
 }
 
@@ -18089,7 +17756,7 @@ static const char* crosstalk_xoxo_reach_text_get(uint8_t reach)
     return CROSSTALK_CORE_XOXO_REACH_OFFLINE_TEXT;
 }
 
-static void crosstalk_xoxo_change_raise(crosstalk_ctx_t *ctx, uint8_t src, const char *name, uint8_t reach)
+static void crosstalk_xoxo_change_raise(crosstalk_ctx_t *ctx, const char *name, uint8_t reach)
 {
     char body[CROSSTALK_CORE_XOXO_NOTICE_CAP] = LDG_ARR_ZERO_INIT;
     uint64_t fmt_len = 0;
@@ -18103,8 +17770,8 @@ static void crosstalk_xoxo_change_raise(crosstalk_ctx_t *ctx, uint8_t src, const
 
     if (ldg_str_fmt(body, (uint64_t)sizeof(body), &fmt_len, CROSSTALK_CORE_XOXO_NOTICE_FMT, name, crosstalk_xoxo_reach_text_get(reach)) != LDG_ERR_AOK) { return; }
 
-    ret = ldg_sys_notify(src == (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM ? CROSSTALK_CORE_NOTIFY_TITLE_STEAM : CROSSTALK_CORE_NOTIFY_TITLE_DISCORD, body, LDG_SYS_NOTIFY_LEVEL_LOW);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: xoxo change; src: %u32; reach: %u32; err: %u32", (uint32_t)src, (uint32_t)reach, ret);
+    ret = crosstalk_sys_notice_publish(ctx, CROSSTALK_CORE_NOTIFY_TITLE_STEAM, body);
+    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: xoxo change; reach: %u32; err: %u32", (uint32_t)reach, ret);
 }
 
 static void crosstalk_kbd_tick(crosstalk_ctx_t *ctx)
@@ -18150,49 +17817,29 @@ static void crosstalk_xoxo_tick(crosstalk_ctx_t *ctx)
     uint64_t now = ldg_time_epoch_ms_get();
     uint32_t total = 0;
 
-    if (now < ctx->xoxo_next) { return; }
+    if (now < ctx->xoxo_next || ctx->libresteam_live != LDG_TRUTH_TRUE) { return; }
 
     ctx->xoxo_next = now + (uint64_t)CROSSTALK_CORE_XOXO_PERIOD;
+    total = crosstalk_net_libresteam_friend_cunt_get(&ctx->libresteam_net);
 
     for (uint32_t slot = 0; slot < (uint32_t)CROSSTALK_GAME_SETTINGS_XOXO_CAP; slot++)
     {
         uint64_t user_id = ctx->game.settings.xoxo_id[slot];
-        uint8_t src = ctx->game.settings.xoxo_src[slot];
         uint8_t reach = (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN;
         uint8_t prev = (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN;
         const char *name = 0x0;
 
         if (user_id == (uint64_t)CROSSTALK_CORE_XOXO_ID_NONE) { continue; }
 
-        if (src == (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM && ctx->libresteam_live == LDG_TRUTH_TRUE)
+        for (uint32_t idx = 0; idx < total; idx++)
         {
-            total = crosstalk_net_libresteam_friend_cunt_get(&ctx->libresteam_net);
+            const crosstalk_net_libresteam_friend_t *mate = crosstalk_net_libresteam_friend_get(&ctx->libresteam_net, idx);
 
-            for (uint32_t idx = 0; idx < total; idx++)
-            {
-                const crosstalk_net_libresteam_friend_t *mate = crosstalk_net_libresteam_friend_get(&ctx->libresteam_net, idx);
+            if (mate == 0x0 || mate->steam_id != user_id) { continue; }
 
-                if (mate == 0x0 || mate->steam_id != user_id) { continue; }
-
-                reach = crosstalk_steam_reach_get(mate);
-                name = mate->name;
-                break;
-            }
-        }
-        else if (src == (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD && ctx->discord_live == LDG_TRUTH_TRUE && crosstalk_net_discord_linked_is(&ctx->discord) == LDG_TRUTH_TRUE)
-        {
-            total = crosstalk_net_discord_contact_cunt_get(&ctx->discord);
-
-            for (uint32_t idx = 0; idx < total; idx++)
-            {
-                const crosstalk_net_discord_contact_t *contact = crosstalk_net_discord_contact_get(&ctx->discord, idx);
-
-                if (contact == 0x0 || contact->user_id != user_id) { continue; }
-
-                reach = crosstalk_discord_reach_get(contact);
-                name = contact->name;
-                break;
-            }
+            reach = crosstalk_steam_reach_get(mate);
+            name = mate->name;
+            break;
         }
 
         if (reach == (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN) { continue; }
@@ -18202,7 +17849,7 @@ static void crosstalk_xoxo_tick(crosstalk_ctx_t *ctx)
 
         if (prev == (uint8_t)CROSSTALK_CORE_XOXO_REACH_UNSEEN || prev == reach) { continue; }
 
-        crosstalk_xoxo_change_raise(ctx, src, (name != 0x0 && name[0] != LDG_STR_TERM) ? name : "someone", reach);
+        crosstalk_xoxo_change_raise(ctx, (name != 0x0 && name[0] != LDG_STR_TERM) ? name : "someone", reach);
     }
 }
 
@@ -18210,7 +17857,6 @@ static void crosstalk_hub_rows_sync(crosstalk_ctx_t *ctx)
 {
     uint64_t fmt_len = 0;
     char status[CROSSTALK_GAME_HUB_STATUS_CAP] = LDG_ARR_ZERO_INIT;
-    uint32_t contact_cunt = 0;
     uint32_t friend_cunt = 0;
     uint32_t ret = 0;
 
@@ -18236,119 +17882,57 @@ static void crosstalk_hub_rows_sync(crosstalk_ctx_t *ctx)
         ret = crosstalk_game_chat_conv_reach_set(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM, mate->steam_id, reach);
         if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "chat steam reach set failed"); }
 
-        ret = crosstalk_game_hub_row_add(&ctx->hub, mate->steam_id, mate->name[0] != LDG_STR_TERM ? mate->name : "someone", status, (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM, reach, mate->lobby_id, crosstalk_xoxo_is(ctx, (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM, mate->steam_id));
+        ret = crosstalk_game_hub_row_add(&ctx->hub, mate->steam_id, mate->name[0] != LDG_STR_TERM ? mate->name : "someone", status, reach, mate->lobby_id, crosstalk_xoxo_is(ctx, mate->steam_id));
         if (ret == LDG_ERR_FULL) { break; }
 
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub steam row add failed"); }
-    }
-
-    contact_cunt = (ctx->discord_live == LDG_TRUTH_TRUE) ? crosstalk_net_discord_contact_cunt_get(&ctx->discord) : CROSSTALK_NET_CUNT_NONE;
-
-    for (uint32_t idx = 0; idx < contact_cunt; idx++)
-    {
-        const crosstalk_net_discord_contact_t *contact = crosstalk_net_discord_contact_get(&ctx->discord, idx);
-        uint8_t reach = (uint8_t)CROSSTALK_GAME_HUB_REACH_OFFLINE;
-
-        if (contact == 0x0) { continue; }
-
-        {
-            const char *verb = crosstalk_net_discord_activity_verb_get(contact->activity);
-
-            status[0] = LDG_STR_TERM;
-
-            if (contact->ours == LDG_TRUTH_TRUE) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, "%.31s", contact->activity_name) != LDG_ERR_AOK) { *(status) = LDG_STR_TERM; } }
-            else if (contact->activity_name[0] != LDG_STR_TERM && verb[0] != LDG_STR_TERM) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, "%.12s %.18s", verb, contact->activity_name) != LDG_ERR_AOK) { *(status) = LDG_STR_TERM; } }
-            else if (contact->activity_name[0] != LDG_STR_TERM) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, "%.31s", contact->activity_name) != LDG_ERR_AOK) { *(status) = LDG_STR_TERM; } }
-            else if (verb[0] != LDG_STR_TERM) { if (ldg_str_fmt(status, (uint64_t)sizeof(status), &fmt_len, "%.31s", verb) != LDG_ERR_AOK) { *(status) = LDG_STR_TERM; } }
-        }
-
-        reach = crosstalk_discord_reach_get(contact);
-
-        ret = crosstalk_game_chat_conv_reach_set(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD, contact->user_id, reach);
-        if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "chat discord reach set failed"); }
-
-        ret = crosstalk_game_hub_row_add(&ctx->hub, contact->user_id, contact->name[0] != LDG_STR_TERM ? contact->name : "someone", status, (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD, reach, CROSSTALK_NET_LOBBY_ID_NONE, crosstalk_xoxo_is(ctx, (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD, contact->user_id));
-        if (ret == LDG_ERR_FULL) { break; }
-
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub: discord row add failed; user: %u64; err: %u32", contact->user_id, ret); }
     }
 
     ret = crosstalk_game_hub_rows_sort(&ctx->hub);
     if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub rows sort failed"); }
 }
 
-static void crosstalk_hub_action_apply(crosstalk_ctx_t *ctx, crosstalk_game_hub_action_t action, uint64_t user_id, const char *name, uint8_t src)
+static void crosstalk_hub_action_apply(crosstalk_ctx_t *ctx, crosstalk_game_hub_action_t action, uint64_t user_id, const char *name)
 {
     uint64_t fmt_len = 0;
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(user_id == 0)) { return; }
 
-    if (src == (uint8_t)CROSSTALK_GAME_HUB_SRC_STEAM)
-    {
-        if (action == CROSSTALK_GAME_HUB_ACTION_DM)
-        {
-            ret = crosstalk_game_chat_conv_sel(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM, user_id, name);
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub steam target set failed"); }
-
-            ret = crosstalk_game_chat_open_set(&ctx->chat, LDG_TRUTH_TRUE);
-            if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub chat open failed"); }
-
-            crosstalk_hub_chat_show(ctx);
-
-            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: steam target set; id: %u64; name: %.63s", user_id, name);
-            return;
-        }
-
-        {
-            char connect[CROSSTALK_NET_LIBRESTEAM_PRESENCE_CONNECT_CAP] = LDG_ARR_ZERO_INIT;
-            libresteam_steam_id_t invite_id = LDG_STRUCT_ZERO_INIT;
-            uint64_t own_lobby = crosstalk_net_libresteam_lobby_id_get(&ctx->libresteam_net);
-
-            if (own_lobby == 0)
-            {
-                toast_push(ctx, "host a session first");
-                return;
-            }
-
-            if (ldg_str_fmt(connect, (uint64_t)sizeof(connect), &fmt_len, CROSSTALK_NET_LIBRESTEAM_PRESENCE_CONNECT_FMT, own_lobby) != LDG_ERR_AOK) { *(connect) = LDG_STR_TERM; }
-
-            invite_id.all = user_id;
-            ret = libresteam_friends_game_invite(&ctx->libresteam_set, invite_id, connect);
-            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: libresteam invite; to: %u64; lobby: %u64; err: %u32", user_id, own_lobby, ret);
-
-            if (ret == LDG_ERR_AOK) { toast_push(ctx, "Steam invite sent"); }
-            else { toast_push(ctx, "Steam refused the invite"); }
-        }
-
-        return;
-    }
-
-    if (src != (uint8_t)CROSSTALK_GAME_HUB_SRC_DISCORD) { return; }
-
     if (action == CROSSTALK_GAME_HUB_ACTION_DM)
     {
-        ret = crosstalk_game_chat_conv_sel(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD, user_id, name);
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub dm target set failed"); }
-
-        ret = crosstalk_net_discord_dm_history_req(&ctx->discord, user_id);
-        if (ret != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "discord: dm history skipped; err: %u32", ret); }
+        ret = crosstalk_game_chat_conv_sel(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM, user_id, name);
+        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub steam target set failed"); }
 
         ret = crosstalk_game_chat_open_set(&ctx->chat, LDG_TRUTH_TRUE);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub chat open failed"); }
 
         crosstalk_hub_chat_show(ctx);
 
-        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: dm target set; id: %u64; name: %.63s", user_id, name);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "hub: steam target set; id: %u64; name: %.63s", user_id, name);
         return;
     }
 
-    ret = crosstalk_net_discord_invite_send(&ctx->discord, user_id, CROSSTALK_CORE_DISCORD_INVITE_TEXT);
-    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: invite send; to: %u64; err: %u32", user_id, ret);
+    {
+        char connect[CROSSTALK_NET_LIBRESTEAM_PRESENCE_CONNECT_CAP] = LDG_ARR_ZERO_INIT;
+        libresteam_steam_id_t invite_id = LDG_STRUCT_ZERO_INIT;
+        uint64_t own_lobby = crosstalk_net_libresteam_lobby_id_get(&ctx->libresteam_net);
 
-    if (ret == LDG_ERR_AOK) { toast_push(ctx, "Discord invite sent"); }
-    else if (ret == LDG_ERR_INVALID) { toast_push(ctx, "host a joinable lobby first"); }
-    else { toast_push(ctx, "Discord refused the invite"); }
+        if (own_lobby == 0)
+        {
+            toast_push(ctx, "host a session first");
+            return;
+        }
+
+        if (ldg_str_fmt(connect, (uint64_t)sizeof(connect), &fmt_len, CROSSTALK_NET_LIBRESTEAM_PRESENCE_CONNECT_FMT, own_lobby) != LDG_ERR_AOK) { *(connect) = LDG_STR_TERM; }
+
+        invite_id.all = user_id;
+        ret = libresteam_friends_game_invite(&ctx->libresteam_set, invite_id, connect);
+        ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: libresteam invite; to: %u64; lobby: %u64; err: %u32", user_id, own_lobby, ret);
+
+        if (ret == LDG_ERR_AOK) { toast_push(ctx, "Steam invite sent"); }
+        else { toast_push(ctx, "Steam refused the invite"); }
+    }
 }
 
 static void crosstalk_presence_si_fmt(uint64_t val, char *out, uint64_t cap)
@@ -18662,93 +18246,22 @@ static uint32_t crosstalk_presence_screen_get(const crosstalk_ctx_t *ctx, uint8_
     return (uint32_t)CROSSTALK_NET_PRESENCE_SCREEN_MENU;
 }
 
-#define CROSSTALK_CORE_PRESENCE_EXT_CAP 64
-#define CROSSTALK_CORE_PRESENCE_EXT_JOIN ", "
-#define CROSSTALK_CORE_PRESENCE_EXT_SLASH '/'
-
-static uint64_t crosstalk_presence_ext_stem_end_get(const char *name, uint64_t start, uint64_t end)
-{
-    const char *suffix = LIBRESTEAM_MOD_EXT;
-    uint64_t suffix_len = (uint64_t)sizeof(LIBRESTEAM_MOD_EXT) - (uint64_t)LDG_STR_TERM_SIZE;
-    uint64_t idx = 0;
-
-    if (end - start <= suffix_len) { return end; }
-
-    for (idx = 0; idx < suffix_len; idx++) { if (name[end - suffix_len + idx] != suffix[idx]) { return end; } }
-
-    return end - suffix_len;
-}
-
-static void crosstalk_presence_ext_get(const crosstalk_ctx_t *ctx, char *out, uint64_t out_cap)
-{
-    const libresteam_mod_host_t *mods = (const libresteam_mod_host_t *)ctx->libresteam_set.mods;
-    const char *join = CROSSTALK_CORE_PRESENCE_EXT_JOIN;
-    const char *name = 0x0;
-    uint64_t at = 0;
-    uint64_t start = 0;
-    uint64_t end = 0;
-    uint64_t idx = 0;
-    uint32_t mod_idx = 0;
-
-    out[0] = LDG_STR_TERM;
-
-    if (mods == 0x0) { return; }
-
-    for (mod_idx = 0; mod_idx < mods->mod_cunt && mod_idx < (uint32_t)LIBRESTEAM_MOD_MAX; mod_idx++)
-    {
-        name = mods->mod[mod_idx].name;
-        if (mods->mod[mod_idx].stopped == LDG_TRUTH_TRUE || name[0] == LDG_STR_TERM) { continue; }
-
-        start = 0;
-        for (end = 0; end < (uint64_t)LIBRESTEAM_MOD_NAME_MAX && name[end] != LDG_STR_TERM; end++) { if (name[end] == LDG_ASCII_BSLASH || name[end] == CROSSTALK_CORE_PRESENCE_EXT_SLASH) { start = end; } }
-
-        if (name[start] == LDG_ASCII_BSLASH || name[start] == CROSSTALK_CORE_PRESENCE_EXT_SLASH) { start++; }
-
-        end = crosstalk_presence_ext_stem_end_get(name, start, end);
-
-        if (at != 0) { for (idx = 0; join[idx] != LDG_STR_TERM && at + (uint64_t)LDG_STR_TERM_SIZE < out_cap; idx++) { out[at++] = join[idx]; } }
-
-        for (idx = start; idx < end && at + (uint64_t)LDG_STR_TERM_SIZE < out_cap; idx++) { out[at++] = name[idx]; }
-    }
-
-    out[at] = LDG_STR_TERM;
-}
-
 static void crosstalk_presence_sync(crosstalk_ctx_t *ctx)
 {
-    uint64_t fmt_len = 0;
     crosstalk_net_presence_desc_t desc = LDG_STRUCT_ZERO_INIT;
     crosstalk_net_libresteam_lobby_state_t lobby_state = crosstalk_net_libresteam_lobby_state_get(&ctx->libresteam_net);
     uint64_t lobby_id = crosstalk_net_libresteam_lobby_id_get(&ctx->libresteam_net);
     uint8_t in_lobby = (lobby_state == CROSSTALK_NET_LIBRESTEAM_LOBBY_STATE_HOSTING || lobby_state == CROSSTALK_NET_LIBRESTEAM_LOBBY_STATE_JOINED || lobby_state == CROSSTALK_NET_LIBRESTEAM_LOBBY_STATE_STARTING) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
     char op_line[CROSSTALK_CORE_ACTIVITY_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
     char att_line[CROSSTALK_CORE_ACTIVITY_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
-    char state_line[CROSSTALK_CORE_STATE_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
-    char now_playing[CROSSTALK_CORE_MUSIC_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
-    char music_line[CROSSTALK_CORE_MUSIC_PRESENCE_CAP] = LDG_ARR_ZERO_INIT;
-    char ext_line[CROSSTALK_CORE_PRESENCE_EXT_CAP] = LDG_ARR_ZERO_INIT;
     uint32_t ret = 0;
-
-    if (ctx->discord_live == LDG_TRUTH_TRUE) { if (in_lobby == LDG_TRUTH_TRUE) { crosstalk_net_discord_lobby_join(&ctx->discord, lobby_id); }
-        else { crosstalk_net_discord_lobby_leave(&ctx->discord); } }
 
     crosstalk_presence_op_get(ctx, op_line, (uint64_t)sizeof(op_line));
     crosstalk_presence_attention_get(ctx, att_line, (uint64_t)sizeof(att_line));
 
-    if (op_line[0] != LDG_STR_TERM && att_line[0] != LDG_STR_TERM) { if (ldg_str_fmt(state_line, (uint64_t)sizeof(state_line), &fmt_len, CROSSTALK_CORE_PRESENCE_JOIN_FMT, op_line, att_line) != LDG_ERR_AOK) { *(state_line) = LDG_STR_TERM; } }
-    else if (op_line[0] != LDG_STR_TERM) { if (ldg_str_fmt(state_line, (uint64_t)sizeof(state_line), &fmt_len, "%.95s", op_line) != LDG_ERR_AOK) { *(state_line) = LDG_STR_TERM; } }
-    else if (att_line[0] != LDG_STR_TERM) { if (ldg_str_fmt(state_line, (uint64_t)sizeof(state_line), &fmt_len, "%.95s", att_line) != LDG_ERR_AOK) { *(state_line) = LDG_STR_TERM; } }
-
-    if (ctx->game.settings.music_presence_on != LDG_TRUTH_FALSE && crosstalk_game_music_now_playing_get(&ctx->music, now_playing, (uint32_t)sizeof(now_playing)) == LDG_ERR_AOK) { if (ldg_str_fmt(music_line, (uint64_t)sizeof(music_line), &fmt_len, "%.7s%.103s", CROSSTALK_NET_DISCORD_MUSIC_PREFIX, now_playing) != LDG_ERR_AOK) { *(music_line) = LDG_STR_TERM; } }
-
     desc.op = op_line;
     desc.att = att_line;
-    desc.state = state_line;
-    crosstalk_presence_ext_get(ctx, ext_line, (uint64_t)sizeof(ext_line));
-
-    desc.music = music_line;
     desc.kbd = ctx->kbd_name;
-    desc.ext = ext_line;
     desc.lobby_id = lobby_id;
     desc.screen = crosstalk_presence_screen_get(ctx, in_lobby);
     desc.members = crosstalk_net_libresteam_lobby_member_cunt_get(&ctx->libresteam_net);
@@ -18801,87 +18314,6 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             ctx->join_lobby_pending = 0;
             ret = lobby_join_enter(ctx, join_lobby);
             ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "crosstalk: launch join; lobby: %u64; err: %u32", join_lobby, ret);
-        }
-
-        if (ctx->discord_live == LDG_TRUTH_TRUE)
-        {
-            uint64_t discord_join_lobby = 0;
-
-            crosstalk_net_discord_poll(&ctx->discord, ctx->tick_period > 0.0 ? ctx->tick_period / 1000.0 : (1.0 / 60.0));
-
-            crosstalk_discord_auth_sync(ctx);
-
-            if (crosstalk_net_discord_auth_fail_take(&ctx->discord) == LDG_TRUTH_TRUE)
-            {
-                ctx->game.settings.discord_link_on = LDG_TRUTH_FALSE;
-
-                toast_push(ctx, CROSSTALK_CORE_DISCORD_LINK_FAIL_TEXT);
-            }
-
-            if (crosstalk_net_discord_join_secret_get(&ctx->discord, &discord_join_lobby) == LDG_ERR_AOK)
-            {
-                ret = lobby_join_enter(ctx, discord_join_lobby);
-                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: join accepted; lobby: %u64; err: %u32", discord_join_lobby, ret);
-            }
-
-            {
-                const char *invite_name = 0x0;
-                uint64_t invite_sender = 0;
-
-                if (crosstalk_net_discord_invite_pending_get(&ctx->discord, &invite_name, &invite_sender) == LDG_ERR_AOK && invite_sender != ctx->discord_invite_prev)
-                {
-                    char invite_toast[CROSSTALK_NET_NOTICE_CAP] = LDG_ARR_ZERO_INIT;
-
-                    ctx->discord_invite_prev = invite_sender;
-                    if (ldg_str_fmt(invite_toast, (uint64_t)sizeof(invite_toast), &fmt_len, "%.63s invited you on Discord; F4 to join", invite_name[0] != LDG_STR_TERM ? invite_name : "someone") != LDG_ERR_AOK) { *(invite_toast) = LDG_STR_TERM; }
-
-                    toast_push(ctx, invite_toast);
-                }
-
-                if (ctx->key_invite == LDG_TRUTH_TRUE)
-                {
-                    ctx->key_invite = LDG_TRUTH_FALSE;
-
-                    ret = crosstalk_net_discord_invite_accept(&ctx->discord);
-                    if (ret != LDG_ERR_EMPTY) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: invite accept; err: %u32", ret); }
-                }
-            }
-
-            {
-                const char *msg_name = 0x0;
-                const char *msg_text = 0x0;
-                const char *msg_peer_name = 0x0;
-                uint64_t msg_author = 0;
-                uint64_t msg_peer_id = 0;
-                uint8_t msg_dm = LDG_TRUTH_FALSE;
-                uint8_t msg_hist = LDG_TRUTH_FALSE;
-
-                while (crosstalk_net_discord_chat_get(&ctx->discord, &msg_name, &msg_text, &msg_peer_name, &msg_author, &msg_peer_id, &msg_dm, &msg_hist) == LDG_ERR_AOK)
-                {
-                    uint64_t msg_peer = (msg_dm == LDG_TRUTH_TRUE) ? msg_peer_id : CROSSTALK_GAME_CHAT_PEER_NONE;
-                    const char *conv_name = CROSSTALK_CORE_CHAT_LOBBY_NAME;
-
-                    if (msg_dm == LDG_TRUTH_TRUE) { conv_name = (msg_peer_name[0] != LDG_STR_TERM) ? msg_peer_name : 0x0; }
-
-                    if (msg_hist == LDG_TRUTH_FALSE && msg_author != crosstalk_net_discord_user_id_get(&ctx->discord) && crosstalk_game_chat_nogo_tok_is(msg_text) == LDG_TRUTH_TRUE)
-                    {
-                        crosstalk_chat_nogo_trip(ctx, msg_author, "discord");
-                        continue;
-                    }
-
-                    ret = crosstalk_game_chat_push(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD, msg_peer, conv_name, msg_name, msg_text, msg_author == crosstalk_net_discord_user_id_get(&ctx->discord) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE);
-                    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "discord chat push failed"); }
-
-                    if (msg_hist == LDG_TRUTH_FALSE)
-                    {
-                        char notice[CROSSTALK_NET_NOTICE_CAP] = LDG_ARR_ZERO_INIT;
-
-                        if (ldg_str_fmt(notice, (uint64_t)sizeof(notice), &fmt_len, "%.63s: %.63s", msg_name[0] != LDG_STR_TERM ? msg_name : "someone", msg_text) != LDG_ERR_AOK) { *(notice) = LDG_STR_TERM; }
-
-                        crosstalk_chat_notice_raise(ctx, CROSSTALK_CORE_NOTIFY_TITLE_DISCORD, notice);
-                    }
-                }
-            }
         }
 
         {
@@ -20377,7 +19809,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         ret = crosstalk_eda_ui_wshop_publish_frame_set(&ctx->eda.wshop_publish, crosstalk_wshop_up_state_text_get(ctx->wshop_up_state));
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "wshop publish frame set failed"); }
 
-        ret = crosstalk_game_chat_frame_set(&ctx->chat, (uint8_t)(ctx->libresteam_net.sesh_live != 0 ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE), crosstalk_net_discord_live_is(&ctx->discord));
+        ret = crosstalk_game_chat_frame_set(&ctx->chat, (uint8_t)(ctx->libresteam_net.sesh_live != 0 ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE));
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "chat frame set failed"); }
 
         if (render != 0x0 && ctx->game.screen != CROSSTALK_GAME_SCREEN_LD)
@@ -20639,11 +20071,10 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             char hub_name[CROSSTALK_GAME_HUB_NAME_CAP] = LDG_ARR_ZERO_INIT;
             uint64_t hub_user = 0;
             uint64_t hub_lobby = 0;
-            uint8_t hub_src = 0;
 
             crosstalk_hub_fit(ctx);
 
-            ret = crosstalk_game_hub_out_get(&ctx->hub, &hub_action, &hub_user, &hub_lobby, &hub_src, hub_name, (uint32_t)sizeof(hub_name));
+            ret = crosstalk_game_hub_out_get(&ctx->hub, &hub_action, &hub_user, &hub_lobby, hub_name, (uint32_t)sizeof(hub_name));
             if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "hub out get failed; err: %u32", ret); }
 
             if (hub_action == CROSSTALK_GAME_HUB_ACTION_JOIN && hub_lobby != 0)
@@ -20653,8 +20084,8 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
                 ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "hub: join; lobby: %u64; err: %u32", hub_lobby, ret);
                 if (ret != LDG_ERR_AOK) { toast_push(ctx, "could not join that session"); }
             }
-            else if (hub_action == CROSSTALK_GAME_HUB_ACTION_XOXO) { crosstalk_xoxo_toggle(ctx, hub_src, hub_user); }
-            else if (hub_action != CROSSTALK_GAME_HUB_ACTION_NONE) { crosstalk_hub_action_apply(ctx, hub_action, hub_user, hub_name, hub_src); }
+            else if (hub_action == CROSSTALK_GAME_HUB_ACTION_XOXO) { crosstalk_xoxo_toggle(ctx, hub_user); }
+            else if (hub_action != CROSSTALK_GAME_HUB_ACTION_NONE) { crosstalk_hub_action_apply(ctx, hub_action, hub_user, hub_name); }
         }
 
         if (chat_send == LDG_TRUTH_TRUE && chat_text[0] != LDG_STR_TERM)
@@ -20664,13 +20095,7 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
 
             ctx->game.progression.chat_sent = LDG_TRUTH_TRUE;
 
-            if (ctx->chat.group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD)
-            {
-                const char *discord_self = crosstalk_net_discord_user_name_get(&ctx->discord);
-
-                ret = (discord_self != 0x0 && discord_self[0] != LDG_STR_TERM) ? ldg_str_rbrcpy(self_name, discord_self, (uint64_t)sizeof(self_name)) : LDG_ERR_NOT_FOUND;
-            }
-            else { ret = crosstalk_persona_resolve(ctx, crosstalk_net_libresteam_local_steam_id_get(&ctx->libresteam_net), self_name, (uint64_t)sizeof(self_name)); }
+            ret = crosstalk_persona_resolve(ctx, crosstalk_net_libresteam_local_steam_id_get(&ctx->libresteam_net), self_name, (uint64_t)sizeof(self_name));
 
             if (((ret != LDG_ERR_AOK && ret != LDG_ERR_STR_TRUNC) || self_name[0] == LDG_STR_TERM) && ldg_str_rbrcpy(self_name, "you", (uint64_t)sizeof(self_name)) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "chat: self name fallback failed"); }
 
@@ -20689,42 +20114,6 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
                         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "libresteam chat echo push failed"); }
                     }
                     else { toast_push(ctx, "Steam refused the message"); }
-                }
-            }
-            else if (ctx->chat.group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD && chat_peer == CROSSTALK_GAME_CHAT_PEER_NONE)
-            {
-                ret = crosstalk_net_discord_chat_send(&ctx->discord, chat_text);
-                ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord chat: sent; err: %u32", ret);
-
-                if (ret == LDG_ERR_AOK)
-                {
-                    ret = crosstalk_game_chat_push(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD, CROSSTALK_GAME_CHAT_PEER_NONE, CROSSTALK_CORE_CHAT_LOBBY_NAME, self_name, chat_text, LDG_TRUTH_TRUE);
-                    if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "discord chat echo push failed"); }
-                }
-                else { toast_push(ctx, "not in a Discord lobby yet"); }
-            }
-            else if (ctx->chat.group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD)
-            {
-                if (strcmp(chat_text, CROSSTALK_CORE_DISCORD_INVITE_CMD) == 0)
-                {
-                    ret = crosstalk_net_discord_invite_send(&ctx->discord, chat_peer, CROSSTALK_CORE_DISCORD_INVITE_TEXT);
-                    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: invite send; to: %u64; err: %u32", chat_peer, ret);
-
-                    if (ret == LDG_ERR_AOK) { toast_push(ctx, "Discord invite sent"); }
-                    else if (ret == LDG_ERR_INVALID) { toast_push(ctx, "host a joinable lobby first"); }
-                    else { toast_push(ctx, "Discord refused the invite"); }
-                }
-                else
-                {
-                    ret = crosstalk_net_discord_dm_send(&ctx->discord, chat_peer, chat_text);
-                    ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord dm: sent; to: %u64; err: %u32", chat_peer, ret);
-
-                    if (ret == LDG_ERR_AOK)
-                    {
-                        ret = crosstalk_game_chat_push(&ctx->chat, (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD, chat_peer, 0x0, self_name, chat_text, LDG_TRUTH_TRUE);
-                        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "discord dm echo push failed"); }
-                    }
-                    else { toast_push(ctx, "Discord refused the message"); }
                 }
             }
             else
@@ -20800,19 +20189,14 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
 
     if (ctx->settings_open != LDG_TRUTH_FALSE)
     {
-        uint8_t settings_link_action = CROSSTALK_GAME_SETTINGS_LINK_NONE;
         uint8_t settings_changed = LDG_TRUTH_FALSE;
-        uint8_t settings_linked = crosstalk_net_discord_linked_is(&ctx->discord) == LDG_TRUTH_TRUE ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
-
-        if (crosstalk_net_discord_auth_get(&ctx->discord) == CROSSTALK_NET_DISCORD_AUTH_PENDING) { settings_linked = LDG_TRUTH_TRUE; }
-
         if (render != 0x0)
         {
-            ret = crosstalk_game_settings_menu_draw(&ctx->settings_menu, &ctx->game.settings, settings_linked, render, &screen_rect);
+            ret = crosstalk_game_settings_menu_draw(&ctx->settings_menu, &ctx->game.settings, render, &screen_rect);
             if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "settings menu draw failed"); }
         }
 
-        ret = crosstalk_game_settings_menu_out_get(&ctx->settings_menu, &settings_link_action, &settings_changed);
+        ret = crosstalk_game_settings_menu_out_get(&ctx->settings_menu, &settings_changed);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "settings menu out get failed"); }
 
         if (settings_changed != LDG_TRUTH_FALSE)
@@ -20821,25 +20205,6 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
             else if (crosstalk_game_fx_sfx_rotary_play(&ctx->game.sfx_sound, CROSSTALK_GAME_FX_SFX_ROTARY_CW) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "rotary sfx failed"); }
 
             settings_apply(ctx);
-            crosstalk_discord_settings_apply(ctx);
-        }
-
-        if (settings_link_action == CROSSTALK_GAME_SETTINGS_LINK_DO) { crosstalk_discord_link_do(ctx); }
-
-        if (settings_link_action == CROSSTALK_GAME_SETTINGS_LINK_UNDO)
-        {
-            ret = crosstalk_net_discord_auth_unlink(&ctx->discord);
-
-            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, ret == LDG_ERR_AOK ? LDG_LOGGING_LVL_INFO : LDG_LOGGING_LVL_WARN, "discord: account unlink req; err: %u32", ret);
-            if (ret == LDG_ERR_AOK)
-            {
-                ctx->game.settings.discord_link_on = LDG_TRUTH_FALSE;
-                ctx->discord_restore_req = LDG_TRUTH_TRUE;
-                ctx->discord_auth_req = LDG_TRUTH_FALSE;
-                ctx->discord_relink_req = LDG_TRUTH_FALSE;
-                toast_push(ctx, "Discord account unlinked");
-            }
-            else { toast_push(ctx, ret == LDG_ERR_BUSY ? "Discord token update in progress" : "Discord unlink failed"); }
         }
     }
 
@@ -20897,13 +20262,8 @@ static void crosstalk_tick(ldg_sched_event_desc_t desc, void *step, uint64_t ste
         ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_INFO, "crosstalk: splash cw; sent: %u32", cw_sent);
     }
 
-    crosstalk_discord_ask_tick(ctx);
-
     if (render != 0x0)
     {
-        ret = crosstalk_discord_ask_draw(ctx, render, &screen_rect);
-        if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "discord: connect offer draw failed; err: %u32", ret); }
-
         ret = crosstalk_join_ask_draw(ctx, render, &screen_rect);
         if (LDG_UNLIKELY(ret != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "net: join request draw failed; err: %u32", ret); }
 
@@ -20989,6 +20349,12 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
     uint32_t ret = 0;
 
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    if (ctx->notify_id)
+    {
+        ret = ldg_sys_notify_close(ctx->notify_id);
+        if (ret != LDG_ERR_AOK && ret != LDG_ERR_NOT_FOUND) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "notification close failed; err: %u32", ret); }
+    }
 
     if (LDG_UNLIKELY(crosstalk_core_cmdline_drawer_shutdown(&ctx->cmdline) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "cmdline drawer shutdown failed"); }
 
@@ -21125,13 +20491,6 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
     ldg_audio_shutdown();
 
     crosstalk_shutdown_mark("audio", &mark);
-    if (ctx->discord_live == LDG_TRUTH_TRUE)
-    {
-        if (crosstalk_net_presence_unreg(&ctx->presence, &ctx->discord) == LDG_ERR_FUNC_ARG_NULL) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "crosstalk: presence unreg failed; backend: discord"); }
-
-        crosstalk_net_discord_shutdown(&ctx->discord);
-        ctx->discord_live = LDG_TRUTH_FALSE;
-    }
 
     crosstalk_net_inventory_shutdown(&ctx->inventory);
 
@@ -21140,8 +20499,6 @@ uint32_t crosstalk_core_destroy(crosstalk_ctx_t *ctx)
     if (crosstalk_net_relay_live_is(&ctx->relay) == LDG_TRUTH_TRUE) { if (LDG_UNLIKELY(crosstalk_net_relay_shutdown(&ctx->relay) != LDG_ERR_AOK)) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "relay shutdown failed"); } }
 
     crosstalk_shutdown_mark("relay", &mark);
-
-    crosstalk_shutdown_mark("discord", &mark);
 
     if (ctx->libresteam_live == LDG_TRUTH_TRUE)
     {

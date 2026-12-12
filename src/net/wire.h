@@ -36,7 +36,7 @@ typedef enum crosstalk_net_wire_kind
     CROSSTALK_NET_WIRE_KIND_PLAYER,
     CROSSTALK_NET_WIRE_KIND_MATCH,
     CROSSTALK_NET_WIRE_KIND_ATTACK,
-    CROSSTALK_NET_WIRE_KIND_IDENT,
+    CROSSTALK_NET_WIRE_KIND_RESERVED_IDENT,
     CROSSTALK_NET_WIRE_KIND_PEER_STATE,
     CROSSTALK_NET_WIRE_KIND_REMOTE_REQ,
     CROSSTALK_NET_WIRE_KIND_REMOTE_RESP,
@@ -114,12 +114,6 @@ typedef struct crosstalk_net_wire_remote_win
     uint32_t op;
     uint32_t dir;
 } crosstalk_net_wire_remote_win_t;
-
-typedef struct crosstalk_net_wire_ident
-{
-    uint64_t steam_id;
-    uint64_t discord_id;
-} crosstalk_net_wire_ident_t;
 
 #define CROSSTALK_NET_WIRE_PEER_STATE_ACTIVE 0
 #define CROSSTALK_NET_WIRE_PEER_STATE_PAUSED 1

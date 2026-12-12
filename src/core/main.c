@@ -6,7 +6,6 @@
 #include <dangling/core/err.h>
 #include <dangling/core/macros.h>
 #include <dangling/mem/alloc.h>
-#include <dangling/sys/info.h>
 #include <dangling/io/path.h>
 
 #include <dangling/logging/logging.h>
@@ -67,7 +66,6 @@ int main(int argc, char **argv)
     if (err != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_ERR, "run exited"); }
 
     crosstalk_core_destroy(ctx);
-    ldg_sys_notify_close();
     ldg_mem_shutdown();
     return (int32_t)(err & 0xFFu);
 }

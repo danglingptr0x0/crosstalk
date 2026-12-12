@@ -597,7 +597,6 @@ static uint32_t cmdline_lead_strip(crosstalk_core_cmdline_ctx_t *ctx)
 static uint32_t cmdline_line_collect(crosstalk_core_cmdline_ctx_t *ctx)
 {
     const char *last = 0x0;
-    uint32_t cunt = 0;
     uint8_t kept = LDG_TRUTH_FALSE;
 
     if (ldg_term_ln_take(ctx->edit, ctx->line, (uint64_t)sizeof(ctx->line)) != LDG_ERR_AOK) { ctx->line[0] = LDG_STR_TERM; }
@@ -606,7 +605,7 @@ static uint32_t cmdline_line_collect(crosstalk_core_cmdline_ctx_t *ctx)
 
     if (ctx->echo_off != LDG_TRUTH_TRUE && crosstalk_core_cmdline_out_push(ctx, ctx->line) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "cmdline echo push failed"); }
 
-    if (ldg_shell_hist_cunt_get(ctx->shell, &cunt) == LDG_ERR_AOK && cunt != 0 && ldg_shell_hist_get(ctx->shell, cunt - (uint32_t)CROSSTALK_CORE_CMDLINE_HIST_STEP, &last) == LDG_ERR_AOK && last != 0x0 && strncmp(last, ctx->line, (uint64_t)sizeof(ctx->line)) == 0) { kept = LDG_TRUTH_TRUE; }
+    if (ldg_shell_hist_get(ctx->shell, 0, &last) == LDG_ERR_AOK && last != 0x0 && strncmp(last, ctx->line, (uint64_t)sizeof(ctx->line)) == 0) { kept = LDG_TRUTH_TRUE; }
 
     if (kept != LDG_TRUTH_TRUE && ldg_shell_hist_push(ctx->shell, ctx->line) != LDG_ERR_AOK) { ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_WARN, "cmdline history push failed"); }
 

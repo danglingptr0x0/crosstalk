@@ -12,7 +12,7 @@
 typedef struct crosstalk_game_credit_time
 {
     uint64_t steam_id;
-    uint64_t discord_id;
+    uint64_t reserved;
     uint32_t secs;
     uint32_t pudding;
     char persona[CROSSTALK_GAME_CREDIT_PERSONA_CAP];
@@ -36,7 +36,7 @@ typedef struct crosstalk_game_credit_ctx
 } crosstalk_game_credit_ctx_t;
 
 uint32_t crosstalk_game_credit_init(crosstalk_game_credit_ctx_t *ctx);
-uint32_t crosstalk_game_credit_time_cum(crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const char *persona, uint64_t discord_id, uint32_t secs_delta, uint32_t elapsed_secs);
+uint32_t crosstalk_game_credit_time_cum(crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const char *persona, uint32_t secs_delta, uint32_t elapsed_secs);
 uint32_t crosstalk_game_credit_time_get(const crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const crosstalk_game_credit_time_t **out);
 uint32_t crosstalk_game_credit_visit_open(crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const char *persona, uint64_t epoch_ms, uint64_t *out_seq);
 uint32_t crosstalk_game_credit_visit_touch(crosstalk_game_credit_ctx_t *ctx, uint64_t seq, uint64_t epoch_ms);

@@ -36,16 +36,12 @@ static const char* crosstalk_game_chat_group_name_get(uint8_t group)
 {
     if (group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_SESH) { return "session"; }
 
-    if (group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM) { return "steam"; }
-
-    return "discord";
+    return "steam";
 }
 
-static uint8_t crosstalk_game_chat_group_live_is(uint8_t group, uint8_t sesh_live, uint8_t discord_live)
+static uint8_t crosstalk_game_chat_group_live_is(uint8_t group, uint8_t sesh_live)
 {
     if (group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_SESH) { return sesh_live; }
-
-    if (group == (uint8_t)CROSSTALK_GAME_CHAT_GROUP_DISCORD) { return discord_live; }
 
     return LDG_TRUTH_TRUE;
 }
@@ -335,7 +331,7 @@ static uint32_t crosstalk_game_chat_tabs_draw(const crosstalk_game_chat_ctx_t *c
 
     for (uint32_t idx = 0; idx < (uint32_t)CROSSTALK_GAME_CHAT_GROUP_CUNT && ret == LDG_ERR_AOK; idx++)
     {
-        if (crosstalk_game_chat_group_live_is((uint8_t)idx, ctx->sesh_live, ctx->discord_live) != LDG_TRUTH_TRUE) { continue; }
+        if (crosstalk_game_chat_group_live_is((uint8_t)idx, ctx->sesh_live) != LDG_TRUTH_TRUE) { continue; }
 
         ret = crosstalk_game_chat_tab_put(render, &pos_col, (uint32_t)CROSSTALK_GAME_CHAT_ROW_GROUP, crosstalk_game_chat_group_name_get((uint8_t)idx), crosstalk_game_chat_group_unseen_is(ctx, (uint8_t)idx), ctx->group == (uint8_t)idx ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE);
     }
@@ -523,7 +519,7 @@ static void crosstalk_game_chat_group_cycle(crosstalk_game_chat_ctx_t *ctx)
     {
         ctx->group = (uint8_t)(((uint32_t)ctx->group + CROSSTALK_GAME_CHAT_STEP) % (uint32_t)CROSSTALK_GAME_CHAT_GROUP_CUNT);
 
-        if (crosstalk_game_chat_group_live_is(ctx->group, ctx->sesh_live, ctx->discord_live) == LDG_TRUTH_TRUE) { return; }
+        if (crosstalk_game_chat_group_live_is(ctx->group, ctx->sesh_live) == LDG_TRUTH_TRUE) { return; }
     }
 }
 
@@ -621,7 +617,7 @@ static uint32_t chat_key_isr(uint64_t win_id, void *user, const ldg_term_key_eve
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_chat_frame_set(crosstalk_game_chat_ctx_t *ctx, uint8_t sesh_live, uint8_t discord_live)
+uint32_t crosstalk_game_chat_frame_set(crosstalk_game_chat_ctx_t *ctx, uint8_t sesh_live)
 {
     char title[CROSSTALK_GAME_CHAT_LINE_CAP] = LDG_ARR_ZERO_INIT;
     uint64_t len = 0;
@@ -631,14 +627,13 @@ uint32_t crosstalk_game_chat_frame_set(crosstalk_game_chat_ctx_t *ctx, uint8_t s
     if (LDG_UNLIKELY(ctx == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
     ctx->sesh_live = sesh_live;
-    ctx->discord_live = discord_live;
     ctx->win.highlighted = crosstalk_game_chat_any_unseen_is(ctx);
 
     if (ctx->nogo == LDG_TRUTH_TRUE) { ctx->win.open = LDG_TRUTH_FALSE; }
 
     group_prev = ctx->group;
 
-    if (crosstalk_game_chat_group_live_is(ctx->group, sesh_live, discord_live) != LDG_TRUTH_TRUE) { ctx->group = (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM; }
+    if (crosstalk_game_chat_group_live_is(ctx->group, sesh_live) != LDG_TRUTH_TRUE) { ctx->group = (uint8_t)CROSSTALK_GAME_CHAT_GROUP_STEAM; }
 
     if (ctx->win_nav == 0x0 || (ctx->group == group_prev && ctx->group == ctx->group_seen)) { return LDG_ERR_AOK; }
 

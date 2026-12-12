@@ -759,6 +759,24 @@ uint32_t crosstalk_eda_ic_fpga_emu_abi_get(const crosstalk_eda_ic_fpga_emu_ctx_t
     return LDG_ERR_AOK;
 }
 
+uint32_t crosstalk_eda_ic_fpga_emu_slot_irq_set(const crosstalk_hdl_abi_t *abi, uint64_t levels)
+{
+    uint32_t sig = CROSSTALK_HDL_ABI_SIG_NONE;
+
+    if (LDG_UNLIKELY(abi == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
+
+    if (LDG_UNLIKELY(abi->ok != LDG_TRUTH_TRUE)) { return LDG_ERR_NOT_INIT; }
+
+    if (LDG_UNLIKELY(levels > LDG_NIBBLE_MASK)) { return LDG_ERR_RANGE; }
+
+    sig = abi->sig_find(CROSSTALK_EDA_IC_FPGA_EMU_SLOT_IRQ_SIG);
+    if (LDG_UNLIKELY(sig == CROSSTALK_HDL_ABI_SIG_NONE)) { return LDG_ERR_UNSUPPORTED; }
+
+    abi->poke(sig, levels);
+
+    return LDG_ERR_AOK;
+}
+
 uint32_t crosstalk_eda_ic_fpga_emu_rst(crosstalk_eda_ic_fpga_emu_ctx_t *ctx)
 {
     uint32_t drive = 0;
@@ -785,6 +803,9 @@ uint32_t crosstalk_eda_ic_fpga_emu_rst(crosstalk_eda_ic_fpga_emu_ctx_t *ctx)
     }
 
     ctx->abi.init();
+
+    ret = crosstalk_eda_ic_fpga_emu_slot_irq_set(&ctx->abi, 0x0);
+    if (LDG_UNLIKELY(ret != LDG_ERR_AOK && ret != LDG_ERR_UNSUPPORTED)) { return ret; }
 
     if (ctx->abi.epoch_set != 0x0)
     {

@@ -50,7 +50,7 @@ uint32_t crosstalk_game_credit_init(crosstalk_game_credit_ctx_t *ctx)
     return LDG_ERR_AOK;
 }
 
-uint32_t crosstalk_game_credit_time_cum(crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const char *persona, uint64_t discord_id, uint32_t secs_delta, uint32_t elapsed_secs)
+uint32_t crosstalk_game_credit_time_cum(crosstalk_game_credit_ctx_t *ctx, uint64_t steam_id, const char *persona, uint32_t secs_delta, uint32_t elapsed_secs)
 {
     crosstalk_game_credit_time_t *slot = 0x0;
 
@@ -76,8 +76,6 @@ uint32_t crosstalk_game_credit_time_cum(crosstalk_game_credit_ctx_t *ctx, uint64
 
     if (LDG_UNLIKELY(slot->secs > UINT32_MAX - secs_delta)) { slot->secs = UINT32_MAX; }
     else { slot->secs = slot->secs + secs_delta; }
-
-    if (discord_id != 0) { slot->discord_id = discord_id; }
 
     return credit_persona_cpy(slot->persona, (uint64_t)sizeof(slot->persona), persona);
 }
@@ -233,7 +231,11 @@ uint32_t crosstalk_game_credit_deserialize(crosstalk_game_credit_ctx_t *ctx, con
 
     off = off + time_bytes;
 
-    for (uint32_t idx = 0; idx < hdr.time_cunt; idx++) { ctx->time[idx].persona[sizeof(ctx->time[idx].persona) - LDG_STR_TERM_SIZE] = LDG_STR_TERM; }
+    for (uint32_t idx = 0; idx < hdr.time_cunt; idx++)
+    {
+        ctx->time[idx].reserved = 0;
+        ctx->time[idx].persona[sizeof(ctx->time[idx].persona) - LDG_STR_TERM_SIZE] = LDG_STR_TERM;
+    }
 
     ctx->time_cunt = hdr.time_cunt;
 

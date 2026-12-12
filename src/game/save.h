@@ -19,6 +19,7 @@
 #define CROSSTALK_GAME_SAVE_SECT_EMU "EMU"
 #define CROSSTALK_GAME_SAVE_SECT_RE "RE"
 #define CROSSTALK_GAME_SAVE_SECT_MUSIC "MUSIC"
+#define CROSSTALK_GAME_SAVE_ONBOARD_TOUR 0x01U
 #define CROSSTALK_GAME_SAVE_SIZE_PROBE 0
 
 typedef struct crosstalk_game_save_editor_sect
@@ -47,7 +48,7 @@ uint32_t crosstalk_game_save_prepare(const crosstalk_game_last_state_t *state, c
 uint32_t crosstalk_game_save_editor_sect_rd(const char *path, const char *name, uint8_t *buff, uint32_t cap, uint32_t *out_len);
 uint32_t crosstalk_game_save_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_settings_present, crosstalk_game_last_state_t *out_state, uint8_t *out_state_present, crosstalk_game_credit_ctx_t *out_credit, uint64_t *out_author_steam_id, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, uint64_t *out_ld_ms_total, uint64_t *out_sim_ms_total);
 uint32_t crosstalk_game_save_meta_rd(const char *path, char *out_author_name, uint32_t author_name_cap, uint64_t *out_created_epoch_ms, char *out_editors, uint32_t editors_cap);
-uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, const char *path, uint8_t *io_buff);
-uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_present);
+uint32_t crosstalk_game_save_conf_wr(const crosstalk_game_settings_t *settings, uint8_t onboard, const char *path, uint8_t *io_buff);
+uint32_t crosstalk_game_save_settings_rd(const char *path, crosstalk_game_settings_t *out_settings, uint8_t *out_present, uint8_t *out_onboard);
 
 #endif

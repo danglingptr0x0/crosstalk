@@ -14,6 +14,7 @@
 #define CROSSTALK_UI_GUIDE_WRAP_CAP 32
 
 typedef uint32_t (*crosstalk_ui_guide_tgt_open_cb_t)(void *user, uint64_t win_id);
+typedef void (*crosstalk_ui_guide_complete_cb_t)(void *user, const char *name);
 typedef uint8_t (*crosstalk_ui_guide_done_cb_t)(void *user, uint64_t done_id);
 
 typedef struct crosstalk_ui_guide_step
@@ -44,6 +45,7 @@ typedef struct crosstalk_ui_guide_ctx
     crosstalk_ui_window_ctx_t *nav;
     crosstalk_ui_guide_tgt_open_cb_t tgt_open_cb;
     crosstalk_ui_guide_done_cb_t done_cb;
+    crosstalk_ui_guide_complete_cb_t complete_cb;
     void *tgt_user;
     uint32_t reg_cunt;
     uint32_t step_idx;
@@ -55,7 +57,7 @@ typedef struct crosstalk_ui_guide_ctx
 
 uint32_t crosstalk_ui_guide_init(crosstalk_ui_guide_ctx_t *ctx);
 uint32_t crosstalk_ui_guide_shutdown(crosstalk_ui_guide_ctx_t *ctx);
-uint32_t crosstalk_ui_guide_bind(crosstalk_ui_guide_ctx_t *ctx, crosstalk_ui_window_ctx_t *nav, crosstalk_ui_guide_tgt_open_cb_t tgt_open_cb, crosstalk_ui_guide_done_cb_t done_cb, void *tgt_user);
+uint32_t crosstalk_ui_guide_bind(crosstalk_ui_guide_ctx_t *ctx, crosstalk_ui_window_ctx_t *nav, crosstalk_ui_guide_tgt_open_cb_t tgt_open_cb, crosstalk_ui_guide_done_cb_t done_cb, crosstalk_ui_guide_complete_cb_t complete_cb, void *tgt_user);
 uint32_t crosstalk_ui_guide_win_reg(crosstalk_ui_guide_ctx_t *ctx, crosstalk_ui_window_ctx_t *win_nav, uint32_t *out_slot);
 uint32_t crosstalk_ui_guide_reg(crosstalk_ui_guide_ctx_t *ctx, const crosstalk_ui_guide_t *guide);
 uint32_t crosstalk_ui_guide_extent_get(const crosstalk_ui_guide_ctx_t *ctx, uint32_t col_cunt, uint32_t *out_row_cunt);
