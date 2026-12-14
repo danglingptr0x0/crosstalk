@@ -12,7 +12,7 @@
 
 #define CROSSTALK_EDA_CLK_DOMAIN_MAX 16
 #define CROSSTALK_EDA_CLK_STEP_HZ_DEFAULT 120
-#define CROSSTALK_EDA_CLK_STEP_MAX 32
+#define CROSSTALK_EDA_CLK_STEP_MAX 1
 
 typedef struct crosstalk_eda_clk_domain
 {

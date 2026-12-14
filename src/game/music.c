@@ -620,10 +620,10 @@ uint32_t crosstalk_game_music_transport(crosstalk_game_music_ctx_t *ctx, uint32_
         else if (ctx->state == (uint8_t)CROSSTALK_GAME_MUSIC_STATE_PLAYING) { ret = ldg_audio_play_pause(ctx->play, CROSSTALK_GAME_MUSIC_DEV_SHARED); }
         else { ret = ldg_audio_play_start(ctx->play, CROSSTALK_GAME_MUSIC_DEV_SHARED); } }
     else if (ctx->src == (uint8_t)CROSSTALK_GAME_MUSIC_SRC_SYS) { if (ctx->player[0] == LDG_STR_TERM) { ret = LDG_ERR_NOT_FOUND; }
-        else if (prev_pressed != 0) { ret = ldg_sys_media_player_prev_skip(ctx->player); }
-        else if (next_pressed != 0) { ret = ldg_sys_media_player_next_skip(ctx->player); }
-        else if (ctx->state == (uint8_t)CROSSTALK_GAME_MUSIC_STATE_PLAYING) { ret = ldg_sys_media_player_pause(ctx->player); }
-        else { ret = ldg_sys_media_player_play(ctx->player); } }
+        else if (prev_pressed != 0) { ret = ldg_sys_media_transport(ctx->player, LDG_SYS_MEDIA_OP_PREV_SKIP); }
+        else if (next_pressed != 0) { ret = ldg_sys_media_transport(ctx->player, LDG_SYS_MEDIA_OP_NEXT_SKIP); }
+        else if (ctx->state == (uint8_t)CROSSTALK_GAME_MUSIC_STATE_PLAYING) { ret = ldg_sys_media_transport(ctx->player, LDG_SYS_MEDIA_OP_PAUSE); }
+        else { ret = ldg_sys_media_transport(ctx->player, LDG_SYS_MEDIA_OP_PLAY); } }
     else if (ctx->set == 0x0) { ret = LDG_ERR_NOT_INIT; }
     else { if (prev_pressed != 0) { ret = libresteam_music_prev_play(ctx->set); }
         else if (next_pressed != 0) { ret = libresteam_music_next_play(ctx->set); }

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <dangling/arch/amd64/atomic.h>
 #include <dangling/core/err.h>
 #include <dangling/core/macros.h>
 #include <dangling/core/bits.h>
@@ -111,10 +112,15 @@ static uint32_t receptacle_byte_push(crosstalk_eda_io_receptacle_ctx_t *ctx, uin
 
     next = (ctx->wr_at + (uint32_t)RECEPTACLE_STEP) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK;
 
-    if (next == ctx->rd_at) { ctx->dropped = ctx->dropped + (uint64_t)RECEPTACLE_STEP; return CROSSTALK_EDA_IO_RECEPTACLE_ERR_FULL; }
+    if (next == LDG_LD_ACQUIRE(ctx->rd_at))
+    {
+        ctx->dropped = ctx->dropped + (uint64_t)RECEPTACLE_STEP;
+
+        return CROSSTALK_EDA_IO_RECEPTACLE_ERR_FULL;
+    }
 
     ctx->queue[ctx->wr_at] = val;
-    ctx->wr_at = next;
+    LDG_ST_RELEASE(ctx->wr_at, next);
 
     return LDG_ERR_AOK;
 }
@@ -220,7 +226,7 @@ uint32_t crosstalk_eda_io_receptacle_cycle_drive(crosstalk_eda_io_receptacle_ctx
 
         if (rdy_pin->abi_sig == (uint32_t)CROSSTALK_HDL_ABI_SIG_NONE)
         {
-            if (ctx->rd_at == ctx->wr_at) { return LDG_ERR_AOK; }
+            if (ctx->rd_at == LDG_LD_ACQUIRE(ctx->wr_at)) { return LDG_ERR_AOK; }
 
             if (ctx->rdy_warned != LDG_TRUTH_TRUE)
             {
@@ -229,8 +235,9 @@ uint32_t crosstalk_eda_io_receptacle_cycle_drive(crosstalk_eda_io_receptacle_ctx
             }
 
             abi->poke(data_pin->abi_sig, (uint64_t)ctx->queue[ctx->rd_at]);
+            ldg_logging_ln_wr(CROSSTALK_CORE_LOG_PATH, LDG_LOGGING_LVL_DEBUG, "receptacle: poke; byte: 0x%X64; at: %u32", (uint64_t)ctx->queue[ctx->rd_at], ctx->rd_at);
 
-            ctx->rd_at = (ctx->rd_at + (uint32_t)RECEPTACLE_STEP) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK;
+            LDG_ST_RELEASE(ctx->rd_at, (ctx->rd_at + (uint32_t)RECEPTACLE_STEP) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK);
             ctx->bytes_total = ctx->bytes_total + (uint64_t)RECEPTACLE_STEP;
             ctx->state = (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_STATE_IDLE;
 
@@ -240,7 +247,7 @@ uint32_t crosstalk_eda_io_receptacle_cycle_drive(crosstalk_eda_io_receptacle_ctx
 
     if (ctx->state == (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_STATE_IDLE)
     {
-        if (ctx->rd_at == ctx->wr_at) { return LDG_ERR_AOK; }
+        if (ctx->rd_at == LDG_LD_ACQUIRE(ctx->wr_at)) { return LDG_ERR_AOK; }
 
         if (packed == LDG_TRUTH_TRUE)
         {
@@ -272,7 +279,7 @@ uint32_t crosstalk_eda_io_receptacle_cycle_drive(crosstalk_eda_io_receptacle_ctx
 
     if (ack_val == 0) { ctx->dropped = ctx->dropped + (uint64_t)RECEPTACLE_STEP; }
 
-    ctx->rd_at = (ctx->rd_at + (uint32_t)RECEPTACLE_STEP) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK;
+    LDG_ST_RELEASE(ctx->rd_at, (ctx->rd_at + (uint32_t)RECEPTACLE_STEP) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK);
     ctx->bytes_total = ctx->bytes_total + (uint64_t)RECEPTACLE_STEP;
     ctx->state = (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_STATE_IDLE;
 
@@ -283,7 +290,7 @@ uint32_t crosstalk_eda_io_receptacle_pending_get(const crosstalk_eda_io_receptac
 {
     if (LDG_UNLIKELY(ctx == 0x0 || out == 0x0)) { return LDG_ERR_FUNC_ARG_NULL; }
 
-    *out = (ctx->wr_at - ctx->rd_at) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK;
+    *out = (LDG_LD_ACQUIRE(ctx->wr_at) - LDG_LD_ACQUIRE(ctx->rd_at)) & (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_QUEUE_MASK;
 
     return LDG_ERR_AOK;
 }
@@ -301,5 +308,5 @@ uint8_t crosstalk_eda_io_receptacle_idle_is(const crosstalk_eda_io_receptacle_ct
 
     if (ctx->state != (uint32_t)CROSSTALK_EDA_IO_RECEPTACLE_STATE_IDLE) { return LDG_TRUTH_FALSE; }
 
-    return ctx->rd_at == ctx->wr_at ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
+    return LDG_LD_ACQUIRE(ctx->rd_at) == LDG_LD_ACQUIRE(ctx->wr_at) ? LDG_TRUTH_TRUE : LDG_TRUTH_FALSE;
 }

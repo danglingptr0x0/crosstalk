@@ -26,8 +26,8 @@
 #define TERM_CLEAR_KEY 'l'
 #define TERM_CLEAR_MOD_MASK (LDG_TERM_MOD_SHIFT | LDG_TERM_MOD_ALT | LDG_TERM_MOD_CTRL | LDG_TERM_MOD_SUPER)
 #define TERM_TEXT_MOD_MASK (LDG_TERM_MOD_SHIFT | LDG_TERM_MOD_CAPS | LDG_TERM_MOD_NUM)
-#define TERM_KBD_SCREEN_MAIN 0
-#define TERM_KBD_SCREEN_ALT 1
+#define TERM_KB_SCREEN_MAIN 0
+#define TERM_KB_SCREEN_ALT 1
 #define TERM_TAB_GAP 1
 #define TERM_TAB_FMT "[%.1s%u32 %.24s]"
 #define TERM_TAB_MARK "*"
@@ -676,15 +676,15 @@ static uint32_t term_key_text_put(crosstalk_eda_ui_term_ctx_t *ctx, const ldg_te
 
 static uint8_t term_key_text_direct_is(const crosstalk_eda_io_pty_ctx_t *pty, const ldg_term_key_event_t *key)
 {
-    uint32_t screen = (uint32_t)TERM_KBD_SCREEN_MAIN;
+    uint32_t screen = (uint32_t)TERM_KB_SCREEN_MAIN;
 
     if (key->kind == (uint8_t)LDG_TERM_KEY_KIND_RELEASE || key->key != (uint8_t)LDG_TERM_KEY_NONE || key->text_cunt == 0) { return LDG_TRUTH_FALSE; }
 
     if ((key->mods & ~(uint32_t)TERM_TEXT_MOD_MASK) != 0) { return LDG_TRUTH_FALSE; }
 
-    if (pty->term != 0x0 && ldg_term_alt_active_is(pty->term) == LDG_TRUTH_TRUE) { screen = (uint32_t)TERM_KBD_SCREEN_ALT; }
+    if (pty->term != 0x0 && ldg_term_alt_active_is(pty->term) == LDG_TRUTH_TRUE) { screen = (uint32_t)TERM_KB_SCREEN_ALT; }
 
-    if ((pty->vt.kbd_flags[screen] & (uint32_t)LDG_TERM_VT_KBD_ALL_ESC) != 0) { return LDG_TRUTH_FALSE; }
+    if ((pty->vt.kb_flags[screen] & (uint32_t)LDG_TERM_VT_KB_ALL_ESC) != 0) { return LDG_TRUTH_FALSE; }
 
     return LDG_TRUTH_TRUE;
 }
